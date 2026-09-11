@@ -1,0 +1,19 @@
+# 构建上下文排除：大文件/无关目录/本地数据
+.git
+.gitignore
+.workbuddy
+docs
+offercabin-extension
+AI-Resume-Form-Filling-Assistant-master
+backend/dist
+backend/build
+backend/data
+backend/offercabin.db
+backend/offercabin.spec
+backend/build_release.bat
+backend/tests
+backend/pyproject.toml
+*.log
+__pycache__
+*.pyc
+.pytest_cache
