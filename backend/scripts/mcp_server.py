@@ -5,14 +5,21 @@ OfferCabin MCP Server 入口
 把 OfferCabin 的业务工具以 MCP 协议暴露给外部 AI 平台（Claude Desktop 等）。
 
 传输方式：
-    --transport stdio  从 stdin 读 JSON-RPC、写回 stdout（默认，面向本地 MCP 客户端）
-    --transport sse    以 FastAPI 子应用托管 HTTP+SSE 传输（面向远程/网页客户端）
+    --transport stdio  从 stdin 读 JSON-RPC、写回 stdout（默认，面向本地 MCP 客户端如 Claude Desktop）
+    --transport http   以 FastAPI 子应用托管 Streamable HTTP 传输（推荐远程方案，单端点 /mcp）
+    --transport sse    旧版 HTTP+SSE 双端点（已废弃，仅向后兼容）
 
 用法：
-    python scripts/mcp_server.py                 # stdio，等同下面两条
+    python scripts/mcp_server.py                      # stdio，等同下面两条
     python scripts/mcp_server.py --transport stdio
+    python scripts/mcp_server.py --transport http --host 0.0.0.0 --port 8100 --path /mcp
     python scripts/mcp_server.py --transport sse --host 127.0.0.1 --port 8100
-    python scripts/mcp_server.py --list-tools    # 列出将暴露的工具名
+    python scripts/mcp_server.py --list-tools         # 列出将暴露的工具名
+
+Streamable HTTP（远程团队共享）示例：
+    python scripts/mcp_server.py --transport http --host 0.0.0.0 --port 8100 --path /mcp
+    客户端连接地址为 http://<host>:8100/mcp
+    --allowed-origin https://your-frontend.example 可重复指定以放行浏览器 Origin（防 DNS rebinding）。
 
 环境变量：
     MCP_USER_ID  对外操作的用户 ID（默认 mcp-user）
@@ -48,6 +55,16 @@ def _print_tools(adapter: OfferCabinMcp) -> None:
 def _run_stdio(adapter: OfferCabinMcp) -> int:
     from app.mcp.stdio import run_stdio
     return run_stdio(adapter)
+
+
+def _run_http(adapter: OfferCabinMcp, host: str, port: int, path: str, allowed_origins: list) -> int:
+    """Streamable HTTP 传输（推荐远程方案，单端点）。
+
+    MCP 2025-03-26 起推荐 Streamable HTTP 取代 HTTP+SSE 双端点：
+    客户端可直接 POST 到单一端点，JSON 或 SSE 响应、会话头、DELETE 终止。
+    """
+    from app.mcp.http import serve
+    return serve(host=host, port=port, path=path, allowed_origins=allowed_origins)
 
 
 def _run_sse(adapter: OfferCabinMcp, host: str, port: int) -> int:
@@ -107,9 +124,14 @@ def _json_response(resp_text: str):
 
 def _main() -> int:
     parser = argparse.ArgumentParser(description="OfferCabin MCP Server")
-    parser.add_argument("--transport", choices=["stdio", "sse"], default="stdio")
+    parser.add_argument(
+        "--transport", choices=["stdio", "http", "sse"], default="stdio",
+        help="传输方式：stdio(本地子进程，默认)、http(推荐远程 Streamable HTTP)、sse(已废弃的 HTTP+SSE 双端点，向后兼容)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8100)
+    parser.add_argument("--path", default="/mcp", help="Streamable HTTP 端点路径（默认 /mcp）")
+    parser.add_argument("--allowed-origin", action="append", default=None,
+                        help="允许的 Origin（可重复指定，仅 Streamable HTTP 用）")
     parser.add_argument("--list-tools", action="store_true", help="打印工具清单后退出")
     args = parser.parse_args()
 
@@ -120,6 +142,9 @@ def _main() -> int:
 
     if args.transport == "stdio":
         return _run_stdio(adapter)
+    if args.transport == "http":
+        return _run_http(adapter, args.host, args.port, args.path, args.allowed_origin or [])
+    # sse：保留向后兼容（已废弃）
     return _run_sse(adapter, args.host, args.port)
 
 

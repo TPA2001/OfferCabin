@@ -66,11 +66,13 @@ class OfferCabinMcp:
         user_id: Optional[str] = None,
         session_factory: Optional[Callable[..., Any]] = None,
         provider_factory: Optional[Callable[..., Any]] = None,
+        protocol_version: str = PROTOCOL_VERSION,
     ):
         self.user_id = user_id or DEFAULT_USER_ID
         self.session_factory = session_factory or SessionLocal
         # provider_factory 必须返回可调用（同步），内部懒获取一次
         self.provider_factory = provider_factory or get_default_provider
+        self.protocol_version = protocol_version
 
     # ---------- 工具适配 ----------
 
@@ -125,10 +127,13 @@ class OfferCabinMcp:
         except Exception:
             pass
 
-    # ---------- JSON-RPC 请求路由（供 stdio/SSE 传输复用，也可单测） ----------
+    # ---------- JSON-RPC 请求路由（供 stdio/SSE/http 传输复用，也可单测） ----------
 
     def handle(self, message: str) -> str:
-        """处理单个 JSON-RPC 消息（字符串），返回要写出的响应（可能为空串=通知）"""
+        """处理单个 JSON-RPC 消息（字符串），返回要写出的响应（可能为空串=通知）。
+
+        同步语义：tools/call 在内部用 asyncio.run 关执行（适合同步传输 stdio/SSE 主循环）。
+        """
         try:
             request = json.loads(message)
         except (json.JSONDecodeError, TypeError):
@@ -163,11 +168,67 @@ class OfferCabinMcp:
             response["error"] = error
         return json.dumps(response, ensure_ascii=False)
 
+    async def handle_async(self, message: str) -> str:
+        """异步处理单条 JSON-RPC（供 asyncio 传输如 Streamable HTTP 使用）。
+
+        与 handle() 行为一致，但 tools/call 以真异步方式执行，避免在已运行
+        事件循环内调用 asyncio.run() 报错。
+        """
+        try:
+            request = json.loads(message)
+        except (json.JSONDecodeError, TypeError):
+            return json.dumps({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": JsonRpcError.PARSE_ERROR, "message": "Parse error"},
+            }, ensure_ascii=False)
+
+        if not isinstance(request, dict):
+            return json.dumps({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": JsonRpcError.INVALID_REQUEST, "message": "Invalid Request"},
+            }, ensure_ascii=False)
+
+        rpc_id = request.get("id")
+        method = request.get("method", "")
+
+        if rpc_id is None and method in ("notifications/initialized", "notifications/cancelled"):
+            return ""
+
+        try:
+            result, error = await self._dispatch_async(method, request.get("params") or {})
+        except Exception as e:  # noqa: BLE001
+            logger.exception(f"MCP 处理 {method} 异常")
+            error = {"code": JsonRpcError.INTERNAL_ERROR, "message": f"Internal error: {e}"}
+            result = None
+
+        response: dict[str, Any] = {"jsonrpc": "2.0", "result": result, "id": rpc_id}
+        if error is not None:
+            response.pop("result", None)
+            response["error"] = error
+        return json.dumps(response, ensure_ascii=False)
+
+    async def _dispatch_async(self, method: str, params: dict[str, Any]) -> tuple[Any, Any]:
+        if method == "initialize":
+            return {
+                "protocolVersion": self.protocol_version,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+            }, None
+        if method == "ping":
+            return {}, None
+        if method == "tools/list":
+            return {"tools": self.list_tools()}, None
+        if method == "tools/call":
+            name = params.get("name", "")
+            arguments = params.get("arguments") or {}
+            return await self.call_tool(name, arguments), None
+        return None, {"code": JsonRpcError.METHOD_NOT_FOUND, "message": f"Method not found: {method}"}
+
     def _dispatch(self, method: str, params: dict[str, Any]) -> tuple[Any, Any]:
         """同步分发；tools/call 内部进行同步封装（本模块保持同步回调语义）"""
         if method == "initialize":
             return {
-                "protocolVersion": PROTOCOL_VERSION,
+                "protocolVersion": self.protocol_version,
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
             }, None
