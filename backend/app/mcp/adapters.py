@@ -76,11 +76,12 @@ class OfferCabinMcp:
 
     # ---------- 工具适配 ----------
 
-    def list_tools(self) -> list[dict[str, Any]]:
+    def list_tools(self, user_id: Optional[str] = None) -> list[dict[str, Any]]:
         """返回 MCP tools/list 所需的工具列表（name/description/inputSchema）"""
         db = self.session_factory()
         try:
-            registry = build_tool_registry(self.provider_factory(), db, self.user_id)
+            uid = user_id or self.user_id
+            registry = build_tool_registry(self.provider_factory(), db, uid)
             return [
                 {
                     "name": s.name,
@@ -92,11 +93,12 @@ class OfferCabinMcp:
         finally:
             self._close(db)
 
-    async def call_tool(self, name: str, arguments: Optional[dict[str, Any]]) -> dict[str, Any]:
+    async def call_tool(self, name: str, arguments: Optional[dict[str, Any]], user_id: Optional[str] = None) -> dict[str, Any]:
         """执行工具，返回 MCP tools/call 的 result（content + isError）"""
         db = self.session_factory()
         try:
-            registry = build_tool_registry(self.provider_factory(), db, self.user_id)
+            uid = user_id or self.user_id
+            registry = build_tool_registry(self.provider_factory(), db, uid)
             tool = registry.get(name)
             if tool is None:
                 return {
@@ -168,11 +170,12 @@ class OfferCabinMcp:
             response["error"] = error
         return json.dumps(response, ensure_ascii=False)
 
-    async def handle_async(self, message: str) -> str:
+    async def handle_async(self, message: str, user_id: Optional[str] = None) -> str:
         """异步处理单条 JSON-RPC（供 asyncio 传输如 Streamable HTTP 使用）。
 
         与 handle() 行为一致，但 tools/call 以真异步方式执行，避免在已运行
-        事件循环内调用 asyncio.run() 报错。
+        事件循环内调用 asyncio.run() 报错。user_id 用于按会话覆盖操作对象
+        （Streamable HTTP 多用户隔离）；None 时用构造时的 user_id。
         """
         try:
             request = json.loads(message)
@@ -195,7 +198,7 @@ class OfferCabinMcp:
             return ""
 
         try:
-            result, error = await self._dispatch_async(method, request.get("params") or {})
+            result, error = await self._dispatch_async(method, request.get("params") or {}, user_id)
         except Exception as e:  # noqa: BLE001
             logger.exception(f"MCP 处理 {method} 异常")
             error = {"code": JsonRpcError.INTERNAL_ERROR, "message": f"Internal error: {e}"}
@@ -207,7 +210,7 @@ class OfferCabinMcp:
             response["error"] = error
         return json.dumps(response, ensure_ascii=False)
 
-    async def _dispatch_async(self, method: str, params: dict[str, Any]) -> tuple[Any, Any]:
+    async def _dispatch_async(self, method: str, params: dict[str, Any], user_id: Optional[str] = None) -> tuple[Any, Any]:
         if method == "initialize":
             return {
                 "protocolVersion": self.protocol_version,
@@ -217,11 +220,11 @@ class OfferCabinMcp:
         if method == "ping":
             return {}, None
         if method == "tools/list":
-            return {"tools": self.list_tools()}, None
+            return {"tools": self.list_tools(user_id)}, None
         if method == "tools/call":
             name = params.get("name", "")
             arguments = params.get("arguments") or {}
-            return await self.call_tool(name, arguments), None
+            return await self.call_tool(name, arguments, user_id), None
         return None, {"code": JsonRpcError.METHOD_NOT_FOUND, "message": f"Method not found: {method}"}
 
     def _dispatch(self, method: str, params: dict[str, Any]) -> tuple[Any, Any]:

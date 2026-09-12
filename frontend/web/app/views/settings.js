@@ -40,6 +40,10 @@
         loadingLlmConfig: true,
         savingLlm: false,
         llmSaveStatus: null,
+        // MCP 导出
+        mcpExport: null,
+        mcpLoading: false,
+        mcpMsg: '',
     };
 
     let root = null;
@@ -518,6 +522,7 @@
         ${renderAppearanceSection()}
         ${renderSupportSection()}
         ${renderAccountSection()}
+        ${renderMcpSection()}
         ${renderDiagnosticsSection()}
         ${renderDangerSection()}`;
     }
@@ -913,6 +918,103 @@
         </div>`;
     }
 
+    // --- MCP 远程接入 ---
+
+    function renderMcpSection() {
+        const exp = state.mcpExport;
+        const configText = exp ? JSON.stringify(exp.config, null, 2) : '';
+        const expiresText = exp ? formatMcpExpiry(exp.expires_at, exp.token_ttl_hours) : '';
+        return `
+        <div class="settings-section">
+            <div class="section-title">
+                <span class="title-icon">🔌</span>
+                <span>MCP 远程接入</span>
+            </div>
+            <div class="about-row">
+                <span class="about-label">说明</span>
+                <span class="about-value">把下面这份 JSON 导入到 Trae / Claude Desktop 等支持 MCP 的客户端，即可用你的账号远程调用 OfferCabin 工具。配置中已内置你的专属令牌。</span>
+            </div>
+            <div class="about-row" style="flex-direction:column;align-items:flex-start;gap:0.5rem;">
+                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                    <button class="btn btn-primary btn-sm" id="btn-gen-mcp" ${state.mcpLoading ? 'disabled' : ''}>${state.mcpLoading ? '生成中…' : (exp ? '重新生成配置' : '生成我的 MCP 配置')}</button>
+                    ${configText ? `
+                    <button class="btn btn-sm" id="btn-copy-mcp">复制</button>
+                    <button class="btn btn-sm" id="btn-download-mcp">下载 mcp.json</button>` : ''}
+                </div>
+                <div class="msg" id="msg-mcp" style="font-size:12.5px;min-height:18px;white-space:pre-line;">${state.mcpMsg}</div>
+                ${configText ? `
+                <pre id="mcp-config-json" style="width:100%;max-height:260px;overflow:auto;margin:0;padding:10px;border:1px solid var(--border,#d8d6cf);border-radius:8px;font-size:12px;line-height:1.5;background:rgba(0,0,0,0.03);">${esc(configText)}</pre>` : ''}
+                ${expiresText ? `<div style="font-size:12px;opacity:0.75;" id="mcp-expiry">${expiresText}</div>` : ''}
+                <div style="font-size:12px;opacity:0.7;">⚠ 令牌等同于你的登录凭证，请勿分享给他人或在公开仓库提交；过期后到此处重新生成即可。</div>
+            </div>
+        </div>`;
+    }
+
+    function formatMcpExpiry(iso, ttlHours) {
+        if (!iso) return '';
+        const d = new Date(iso);
+        if (isNaN(d.getTime())) return `有效 ${ttlHours} 小时`;
+        return `有效 ${ttlHours} 小时（约 ${d.toLocaleString()} 过期）`;
+    }
+
+    function mcpConfigText() {
+        return state.mcpExport ? JSON.stringify(state.mcpExport.config, null, 2) : '';
+    }
+
+    async function loadMcpConfig() {
+        state.mcpLoading = true;
+        state.mcpMsg = '';
+        rerender();
+        try {
+            const data = await API.mcp.config();
+            state.mcpExport = data;
+            state.mcpMsg = '已生成。导入到客户端即可开始使用。';
+        } catch (e) {
+            state.mcpExport = null;
+            state.mcpMsg = '生成失败：' + (e.message || e);
+        } finally {
+            state.mcpLoading = false;
+            rerender();
+        }
+    }
+
+    function copyMcpConfig() {
+        const text = mcpConfigText();
+        if (!text) return;
+        const done = () => { API.toast('已复制到剪贴板', 'success'); state.mcpMsg = '已复制到剪贴板。'; rerender(); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done).catch(() => fallbackCopy(text, done));
+        } else {
+            fallbackCopy(text, done);
+        }
+    }
+
+    function fallbackCopy(text, done) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { API.toast('复制失败，请手动选择复制', 'error'); }
+        document.body.removeChild(ta);
+    }
+
+    function downloadMcpConfig() {
+        const text = mcpConfigText();
+        if (!text) return;
+        const blob = new Blob([text], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'mcp.json';
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        API.toast('已下载 mcp.json', 'success');
+    }
+
     // --- 危险操作 ---
 
     function renderDangerSection() {
@@ -1296,6 +1398,14 @@
         // 修改密码
         const changePwdBtn = root.querySelector('#btn-change-password');
         if (changePwdBtn) changePwdBtn.addEventListener('click', changePassword);
+
+        // MCP 导出
+        const genMcpBtn = root.querySelector('#btn-gen-mcp');
+        if (genMcpBtn) genMcpBtn.addEventListener('click', loadMcpConfig);
+        const copyMcpBtn = root.querySelector('#btn-copy-mcp');
+        if (copyMcpBtn) copyMcpBtn.addEventListener('click', copyMcpConfig);
+        const downloadMcpBtn = root.querySelector('#btn-download-mcp');
+        if (downloadMcpBtn) downloadMcpBtn.addEventListener('click', downloadMcpConfig);
 
         // 主题卡片
         root.querySelectorAll('.theme-card').forEach(card => {

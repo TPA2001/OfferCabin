@@ -25,7 +25,7 @@ from app.core.response import (
 )
 from app.core.security_middleware import SecurityHeadersMiddleware
 from app.core.config import settings as app_settings
-from app.api import auth, profile, agent, applications, journal, settings, community, analytics
+from app.api import auth, profile, agent, applications, journal, settings, community, analytics, mcp
 
 # Configure logging
 logging.basicConfig(
@@ -104,6 +104,7 @@ app.include_router(applications.router)
 app.include_router(journal.router)
 app.include_router(settings.router)
 app.include_router(community.router)   # 社区 + 岗位分享（全站共享 UGC）
+app.include_router(mcp.router)         # MCP 远程接入配置导出
 
 
 # === 全局异常处理器：统一错误响应信封 ===

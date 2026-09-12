@@ -401,6 +401,10 @@
     async function communityReact(body) { return post('/community/reactions', body); }
     async function communityReport(body) { return post('/community/reports', body); }
 
+    // ============ MCP 远程接入 ============
+
+    async function mcpConfig() { return get('/mcp/config'); }
+
     global.OfferCabinAPI = {
         CONFIG,
         API_V1,
@@ -449,6 +453,9 @@
             expireJob: communityExpireJob,
             react: communityReact,
             report: communityReport,
+        },
+        mcp: {
+            config: mcpConfig,
         },
     };
 })(window);

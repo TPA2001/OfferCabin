@@ -33,7 +33,7 @@ logger = logging.getLogger("offercabin.mcp.http")
 
 # 会话记录
 _SESSION_TTL = 60 * 60  # 会话闲置过期（秒）
-_sessions: Dict[str, dict] = {}  # sid -> {"last":epoch}
+_sessions: Dict[str, dict] = {}  # sid -> {"last":epoch, "user_id":str}
 _sessions_lock = threading.Lock()
 
 # 会话 ID 只能含可见 ASCII(0x21-0x7e)
@@ -55,13 +55,14 @@ def _prune_sessions() -> None:
 
 def _touch_session(sid: str) -> None:
     with _sessions_lock:
-        _sessions[sid] = {"last": _now()}
+        if sid in _sessions:
+            _sessions[sid]["last"] = _now()
 
 
-def _new_session() -> str:
+def _new_session(user_id: Optional[str] = None) -> str:
     sid = secrets.token_urlsafe(24)
     with _sessions_lock:
-        _sessions[sid] = {"last": _now()}
+        _sessions[sid] = {"last": _now(), "user_id": user_id}
     return sid
 
 
@@ -73,6 +74,12 @@ def _end_session(sid: str) -> bool:
 def _has_session(sid: str) -> bool:
     with _sessions_lock:
         return sid in _sessions
+
+
+def _session_user_id(sid: str) -> Optional[str]:
+    with _sessions_lock:
+        rec = _sessions.get(sid)
+        return rec["user_id"] if rec else None
 
 
 def build_app(
@@ -90,7 +97,21 @@ def build_app(
     a: OfferCabinMcp = adapter or OfferCabinMcp(protocol_version="2025-03-26")
     origins = set((allowed_origins or []) or [])
 
-    app = FastAPI(title="OfferCabin MCP (Streamable HTTP)", version="0.0.3")
+    app = FastAPI(title="OfferCabin MCP (Streamable HTTP)", version="0.0.4")
+
+    def _resolve_token_user(token: str) -> Optional[str]:
+        """解析 OfferCabin JWT → user_id；无效/过期/停用等抛异常。"""
+        from app.core.auth import resolve_user_by_token
+        from app.core.database import SessionLocal
+        db = SessionLocal()
+        try:
+            user = resolve_user_by_token(token, db)
+            return user.id
+        finally:
+            try:
+                db.close()
+            except Exception:
+                pass
 
     def _origin_allowed(request: Request) -> bool:
         origin = request.headers.get("origin")
@@ -161,21 +182,27 @@ def build_app(
 
         method = rpc.get("method", "")
         rpc_id = rpc.get("id")
-
-        # 初始化：分配会话并返回 MCP-Session-Id 头
-        method_resp_raw = await a.handle_async(message)  # 异步分发（tools/call 真异步）
-        # 响应文本可能为空（通知）或 JSON 字符串
-        response_payload = None
-        if method_resp_raw:
-            response_payload = json.loads(method_resp_raw)
-        else:
-            # handle() 对通知返回空串；令牌处理逻辑见下
-            pass
-
         is_initialize = method == "initialize"
         is_notification = rpc_id is None
 
-        # 会话校验：已分配会话后，非初始化请求必须带 SID
+        # ---------- 会话与身份解析 ----------
+        # 若提供了 Authorization 头则必须有效；否则回退默认用户（保持匿名可用）
+        requested_user = None
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
+            try:
+                requested_user = _resolve_token_user(token)
+            except Exception as e:  # noqa: BLE001
+                # 已提供凭证但无效 → 拒绝，避免冒用他人身份
+                return JSONResponse(
+                    {"jsonrpc": "2.0", "id": rpc_id if not is_notification else None,
+                     "error": {"code": JsonRpcError.INVALID_REQUEST, "message": f"认证失败: {getattr(e, 'message', e)}"}},
+                    status_code=401,
+                )
+
+        # 已有会话：根据请求/会话身份校验归属
+        effective_user = requested_user
         if sid is not None:
             if not _has_session(sid):
                 return JSONResponse(
@@ -184,6 +211,27 @@ def build_app(
                     status_code=404,
                 )
             _touch_session(sid)
+            bound_user = _session_user_id(sid)
+            if is_initialize:
+                # 重新初始化：以本次请求身份为准（覆盖绑定）
+                pass
+            else:
+                # 非初始化复用会话已绑定身份；若本次显式携带了不同身份则拒绝
+                effective_user = requested_user or bound_user
+                if requested_user is not None and bound_user is not None and requested_user != bound_user:
+                    return JSONResponse(
+                        {"jsonrpc": "2.0", "id": rpc_id if not is_notification else None,
+                         "error": {"code": JsonRpcError.INVALID_REQUEST, "message": "身份与当前会话不一致"}},
+                        status_code=401,
+                    )
+
+        # 执行 JSON-RPC（可传按会话解析出的 user_id；通知无需等待）
+        method_resp_raw = await a.handle_async(message, effective_user)
+        response_payload = None
+        if method_resp_raw:
+            response_payload = json.loads(method_resp_raw)
+        else:
+            pass
 
         # 通知类：无需 HTTP 响应体
         if is_notification:
@@ -194,12 +242,11 @@ def build_app(
             "jsonrpc": "2.0", "result": {}, "id": rpc_id,
         }
 
-        # initialize：在响应头带上新会话 ID
+        # initialize：绑定会话身份并返回 MCP-Session-Id 头
         headers: Dict[str, str] = {}
         if is_initialize:
-            sid = _new_session()
+            sid = _new_session(effective_user)
             headers["MCP-Session-Id"] = sid
-            # 更新初始化响应的 capabilities 以支持会话（可选）
             _inject_session_capability(payload)
 
         accept = request.headers.get("accept", "")

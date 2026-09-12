@@ -136,6 +136,46 @@ def _auth_error(code: int, message: str) -> APIError:
     return APIError(code, message, headers={"WWW-Authenticate": "Bearer"})
 
 
+def resolve_user_by_token(token: str, db: Session):
+    """从原始 JWT 字符串解析并校验当前用户对象（不依赖 FastAPI Request）。
+
+    与 _resolve_user 共享同一套校验：签名/有效期/token_version/账号状态。
+    供 MCP 等非 HTTP 传输层复用，传入的 token 应为 `Authorization: Bearer <jwt>` 中的 jwt 部分。
+    抛出 APIError(401xx)。
+    """
+    from app.models.user import User
+
+    if settings.auth_mode == "open":
+        existing = db.get(User, LOCAL_USER_ID)
+        if existing is not None:
+            return existing
+        return User(id=LOCAL_USER_ID, username="local", email="local@local", role="user")
+
+    if not token:
+        raise _auth_error(40100, "未登录或缺少访问令牌")
+
+    try:
+        payload = jwt.decode(token, settings.secret_key, algorithms=["HS256"])
+    except jwt.ExpiredSignatureError:
+        raise _auth_error(40101, "登录已过期，请重新登录")
+    except jwt.InvalidTokenError:
+        raise _auth_error(40100, "访问令牌无效")
+
+    user_id = payload.get("sub")
+    if not user_id:
+        raise _auth_error(40100, "访问令牌无效")
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise _auth_error(40100, "账号不存在")
+    if not user.is_active:
+        raise _auth_error(40102, "账号已被停用，请联系管理员")
+    if user.token_version != payload.get("ver"):
+        raise _auth_error(40103, "密码已变更，请重新登录")
+
+    return user
+
+
 def _resolve_user(request: Request, db: Session):
     """从 Authorization: Bearer <jwt> 解析并校验当前用户对象。
 
