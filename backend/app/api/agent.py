@@ -22,6 +22,7 @@ from app.core.database import get_db, SessionLocal
 from app.core.llm import get_default_provider
 from app.core.rate_limit import agent_rate_limit
 from app.core.response import ok, BadRequestError, NotFoundError
+from app.core.timeutil import iso_utc
 from app.agent.apps import create_job_agent
 from app.agent.runtime.events import (
     ContentDelta, ToolCallStart, ToolResultEvent,
@@ -313,8 +314,8 @@ async def get_session(
         "id": str(sess.id),
         "title": sess.title,
         "messages": messages,
-        "created_at": sess.created_at.isoformat() if sess.created_at else None,
-        "updated_at": sess.updated_at.isoformat() if sess.updated_at else None,
+        "created_at": iso_utc(sess.created_at),
+        "updated_at": iso_utc(sess.updated_at),
     }, message="获取会话详情成功")
 
 

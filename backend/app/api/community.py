@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.database import get_db
+from app.core.timeutil import iso_utc
 from app.core.response import (
     ok,
     BadRequestError,
@@ -253,7 +254,8 @@ async def _ai_precheck(title: str, content: str) -> bool:
 # ============ 工具函数 ============
 
 def _iso(dt) -> Optional[str]:
-    return dt.isoformat() if dt else None
+    # naive 视为 UTC（SQLite CURRENT_TIMESTAMP），补时区后输出，避免前端显示偏差 8 小时
+    return iso_utc(dt)
 
 
 def _parse_dt(s: Optional[str]) -> Optional[datetime]:

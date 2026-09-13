@@ -13,6 +13,7 @@ from collections import Counter
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
+from app.core.timeutil import iso_utc
 from app.models.application import Application
 from ..runtime.base_tool import BaseTool, ToolResult
 
@@ -213,8 +214,8 @@ class SearchApplicationsTool(BaseTool):
                     "status": a.status,
                     "status_label": STATUS_LABELS.get(a.status, a.status),
                     "priority": a.priority or "medium",
-                    "applied_at": a.applied_at.isoformat() if a.applied_at else None,
-                    "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+                    "applied_at": iso_utc(a.applied_at),
+                    "updated_at": iso_utc(a.updated_at),
                     "notes": a.notes,
                     "tags": a.tags,
                 }

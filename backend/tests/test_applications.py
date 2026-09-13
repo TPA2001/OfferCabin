@@ -321,3 +321,157 @@ class TestFollowupReminders:
 
         assert len(upcoming) == 1
         assert upcoming[0].id == "upcoming-1"
+
+
+# ============ 投递趋势测试 ============
+
+class TestTrendStats:
+    """_compute_trend：近 30 天每日投递量 + 周对比"""
+
+    def _trend(self, apps, now):
+        from app.api.applications import _compute_trend
+        return _compute_trend(apps, now)
+
+    def _count_on(self, trend, date_str):
+        return next(item["count"] for item in trend["daily"] if item["date"] == date_str)
+
+    def test_empty_apps(self):
+        """空列表应返回全零 30 项"""
+        now = datetime.now(timezone.utc)
+        trend = self._trend([], now)
+        assert len(trend["daily"]) == 30
+        assert all(item["count"] == 0 for item in trend["daily"])
+        assert trend["weeks"] == {"this_week": 0, "last_week": 0, "delta": 0}
+        assert trend["total_30d"] == 0
+
+    def test_daily_buckets(self):
+        """按 applied_at 落入日期桶，40 天前不入 30 天窗口"""
+        now = datetime.now(timezone.utc)
+        apps = [
+            _make_app(app_id="t-1", applied_at=now - timedelta(days=1)),
+            _make_app(app_id="t-2", applied_at=now - timedelta(days=1)),
+            _make_app(app_id="t-3", applied_at=now - timedelta(days=3)),
+            _make_app(app_id="t-4", applied_at=now - timedelta(days=8)),
+            _make_app(app_id="t-5", applied_at=now - timedelta(days=40)),
+        ]
+        trend = self._trend(apps, now)
+
+        assert len(trend["daily"]) == 30
+        assert self._count_on(trend, (now - timedelta(days=1)).date().isoformat()) == 2
+        assert self._count_on(trend, (now - timedelta(days=3)).date().isoformat()) == 1
+        assert self._count_on(trend, (now - timedelta(days=8)).date().isoformat()) == 1
+        assert self._count_on(trend, now.date().isoformat()) == 0
+        # 40 天前不计入 30 天窗口
+        assert trend["total_30d"] == 4
+
+    def test_weeks_comparison(self):
+        """近 7 天 vs 前 7-14 天对比"""
+        now = datetime.now(timezone.utc)
+        apps = [
+            _make_app(app_id="w-1", applied_at=now - timedelta(days=2)),
+            _make_app(app_id="w-2", applied_at=now - timedelta(days=5)),
+            _make_app(app_id="w-3", applied_at=now - timedelta(days=10)),
+            _make_app(app_id="w-4", applied_at=now - timedelta(days=40)),
+        ]
+        trend = self._trend(apps, now)
+        assert trend["weeks"]["this_week"] == 2
+        assert trend["weeks"]["last_week"] == 1
+        assert trend["weeks"]["delta"] == 1
+
+    def test_applied_at_none_fallback_updated_at(self):
+        """applied_at 为空应回退 updated_at"""
+        now = datetime.now(timezone.utc)
+        apps = [
+            _make_app(app_id="f-1", applied_at=None, updated_at=now - timedelta(days=1)),
+            _make_app(app_id="f-2", applied_at=None, updated_at=None),
+        ]
+        trend = self._trend(apps, now)
+        assert self._count_on(trend, (now - timedelta(days=1)).date().isoformat()) == 1
+        assert trend["total_30d"] == 1
+
+    def test_naive_datetime_treated_as_utc(self):
+        """naive datetime（SQLite 惯例）应按 UTC 处理不报错"""
+        now = datetime.now(timezone.utc)
+        naive = (now - timedelta(days=2)).replace(tzinfo=None)
+        apps = [_make_app(app_id="n-1", applied_at=naive)]
+        trend = self._trend(apps, now)
+        assert self._count_on(trend, (now - timedelta(days=2)).date().isoformat()) == 1
+        assert trend["weeks"]["this_week"] == 1
+
+
+class TestCalendarStats:
+    """_compute_calendar：月历聚合（每日投递 + 笔试/面试事件）"""
+
+    def _cal(self, apps, year, mon, tz_offset=0, today="2026-09-13"):
+        from app.api.applications import _compute_calendar
+        return _compute_calendar(apps, year, mon, tz_offset, today)
+
+    def test_empty_apps(self):
+        """空列表应返回空 days 与 0 总数"""
+        cal = self._cal([], 2026, 9)
+        assert cal["days"] == {}
+        assert cal["total_applied"] == 0
+        assert cal["month"] == "2026-09"
+        assert cal["today"] == "2026-09-13"
+
+    def test_applied_buckets_with_detail(self):
+        """投递按本地日期落桶，含明细；跨月数据不入"""
+        apps = [
+            _make_app(app_id="c-1", applied_at=datetime(2026, 9, 13, 6, 0, tzinfo=timezone.utc)),
+            _make_app(app_id="c-2", applied_at=datetime(2026, 9, 13, 8, 0, tzinfo=timezone.utc)),
+            _make_app(app_id="c-3", applied_at=datetime(2026, 8, 30, 6, 0, tzinfo=timezone.utc)),
+        ]
+        cal = self._cal(apps, 2026, 9)
+        day = cal["days"]["2026-09-13"]
+        assert day["applied"] == 2
+        assert {it["id"] for it in day["applied_items"]} == {"c-1", "c-2"}
+        # 明细按时间倒序：c-2（08:00）在前
+        assert day["applied_items"][0]["id"] == "c-2"
+        assert day["applied_items"][0]["status_label"]
+        assert cal["total_applied"] == 2
+
+    def test_events_assessment_and_interview(self):
+        """笔试/面试事件按 deadline / next_interview_at 落桶"""
+        apps = [
+            _make_app(app_id="e-1", status="assessment",
+                      assessment_deadline=datetime(2026, 9, 14, 12, 0, tzinfo=timezone.utc)),
+            _make_app(app_id="e-2", status="interview",
+                      next_interview_at=datetime(2026, 9, 15, 9, 0, tzinfo=timezone.utc),
+                      interview_round=2),
+            _make_app(app_id="e-3", status="applied",
+                      assessment_deadline=datetime(2026, 9, 14, 12, 0, tzinfo=timezone.utc)),  # 非 assessment 状态不计
+        ]
+        cal = self._cal(apps, 2026, 9)
+        assert [e["id"] for e in cal["days"]["2026-09-14"]["assessments"]] == ["e-1"]
+        iv = cal["days"]["2026-09-15"]["interviews"][0]
+        assert iv["id"] == "e-2"
+        assert iv["round"] == 2
+        # 事件不计入 applied
+        assert "2026-09-14" not in cal["days"] or cal["days"]["2026-09-14"]["applied"] == 0
+
+    def test_tz_offset_shifts_day_boundary(self):
+        """UTC+8（tz_offset=480）下 UTC 晚间 8 点后投递应计入本地次日"""
+        apps = [_make_app(app_id="tz-1",
+                          applied_at=datetime(2026, 9, 12, 20, 30, tzinfo=timezone.utc))]
+        # tz=0：落在 09-12
+        cal0 = self._cal(apps, 2026, 9, tz_offset=0)
+        assert cal0["days"]["2026-09-12"]["applied"] == 1
+        # tz=480：落在 09-13
+        cal8 = self._cal(apps, 2026, 9, tz_offset=480)
+        assert cal8["days"]["2026-09-13"]["applied"] == 1
+        assert "2026-09-12" not in cal8["days"]
+
+    def test_naive_deadline_treated_as_utc(self):
+        """naive 的笔试截止时间应按 UTC 处理不报错"""
+        apps = [_make_app(app_id="nz-1", status="assessment",
+                          assessment_deadline=datetime(2026, 9, 14, 12, 0))]
+        cal = self._cal(apps, 2026, 9)
+        assert len(cal["days"]["2026-09-14"]["assessments"]) == 1
+
+    def test_other_month_not_included(self):
+        """查询 8 月时 9 月数据不入"""
+        apps = [_make_app(app_id="om-1",
+                          applied_at=datetime(2026, 9, 5, 6, 0, tzinfo=timezone.utc))]
+        cal = self._cal(apps, 2026, 8)
+        assert cal["days"] == {}
+        assert cal["total_applied"] == 0

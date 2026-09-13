@@ -64,8 +64,8 @@ def serialize_entry(e: JournalEntry) -> dict:
         "application_id": e.application_id,
         "metadata": e.meta or {},
         "mood_score": e.mood_score,
-        "created_at": e.created_at.isoformat() if e.created_at else None,
-        "updated_at": e.updated_at.isoformat() if e.updated_at else None,
+        "created_at": iso_utc(e.created_at),
+        "updated_at": iso_utc(e.updated_at),
     }
 
 

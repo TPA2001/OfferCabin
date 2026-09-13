@@ -34,6 +34,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.response import ok, APIError
 from app.core.rate_limit import rate_limit
+from app.core.timeutil import iso_utc
 from app.models.user import User
 
 logger = logging.getLogger("offercabin.api.auth")
@@ -81,7 +82,7 @@ def _user_info(user: User) -> dict:
         "email": user.email,
         "role": user.role or "user",
         "is_admin": (user.role or "user") == "admin",
-        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "created_at": iso_utc(user.created_at),
     }
 
 

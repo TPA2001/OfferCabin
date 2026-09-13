@@ -7,6 +7,7 @@ from typing import Optional
 from sqlalchemy.orm import Session
 
 from app.core.log_utils import get_logger
+from app.core.timeutil import iso_utc
 
 from . import store
 from .schema import MemoryRecord
@@ -26,8 +27,8 @@ def _to_record(row, score: float) -> MemoryRecord:
         content=row.content,
         metadata=row.meta or {},
         source=row.source,
-        created_at=row.created_at.isoformat() if row.created_at else None,
-        updated_at=row.updated_at.isoformat() if row.updated_at else None,
+        created_at=iso_utc(row.created_at),
+        updated_at=iso_utc(row.updated_at),
         score=round(score, 4) if score else None,
     )
 

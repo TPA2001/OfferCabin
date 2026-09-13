@@ -21,6 +21,7 @@ from sqlalchemy import or_, and_
 from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.response import ok, BadRequestError, NotFoundError
+from app.core.timeutil import iso_utc as _iso_utc
 from app.models.application import Application
 
 
@@ -165,14 +166,7 @@ class ApplicationOut(BaseModel):
     sort_order: int = 0
 
 
-def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
-    """序列化 datetime：naive 一律视为 UTC 并附加 +00:00，
-    避免 SQLite 丢失时区信息导致前端把 UTC 当成本地时间显示。"""
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt.isoformat()
+# 时间序列化统一使用 app.core.timeutil.iso_utc（naive 视为 UTC，补 +00:00 输出）
 
 
 def _to_dict(a: Application) -> dict:
@@ -848,9 +842,9 @@ async def get_stats(
         "offer": offer_count,
     }
 
-    # 拒绝环节统计
+    # 拒绝环节统计（NULL 单独成桶显示为「环节未标记」，不并入「其他」，便于前端对账）
     rejection_counter = Counter(
-        a.rejection_stage or "other" for a in apps if a.status == "rejected"
+        a.rejection_stage for a in apps if a.status == "rejected"
     )
 
     # 等待时间
@@ -908,9 +902,10 @@ async def get_stats(
         "by_status": {VALID_STATUSES.get(k, k): v for k, v in status_counter.items()},
         "by_status_raw": dict(status_counter),
         "by_rejection_stage": {
-            REJECTION_STAGES.get(k, k): v for k, v in rejection_counter.items()
+            (REJECTION_STAGES.get(k, k) if k else "环节未标记"): v
+            for k, v in rejection_counter.items()
         },
-        "by_rejection_stage_raw": dict(rejection_counter),
+        "by_rejection_stage_raw": {(k or "unset"): v for k, v in rejection_counter.items()},
         "by_source": by_source,
         "funnel": funnel,
         "offer_count": offer_count,
@@ -1018,3 +1013,190 @@ async def get_followups(
         "pending_offers": pending_offers,
         "total_alerts": len(stale_apps) + len(pending_assessments) + len(upcoming) + len(pending_offers),
     }, message="获取跟进提醒成功")
+
+
+def _application_date(a: Application) -> Optional[datetime]:
+    """取投递时间：优先 applied_at，为空回退 updated_at；统一补 UTC tz"""
+    dt = a.applied_at or a.updated_at
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _compute_trend(apps: List[Application], now: datetime) -> Dict[str, Any]:
+    """计算投递趋势：近 30 天每日投递量 + 近 7 天 vs 前 7-14 天对比
+
+    全程 UTC 按日聚合（与 stats/overview 口径一致）。
+    """
+    daily_counts = {}
+    this_week = 0
+    last_week = 0
+
+    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    window_start = today_start - timedelta(days=29)   # 近 30 天窗口（含今日）
+    week_start = today_start - timedelta(days=6)      # 近 7 天窗口
+    last_week_start = today_start - timedelta(days=13)  # 前 7-14 天窗口
+
+    for a in apps:
+        dt = _application_date(a)
+        if dt is None:
+            continue
+        if dt >= window_start:
+            day_key = dt.date().isoformat()
+            daily_counts[day_key] = daily_counts.get(day_key, 0) + 1
+        if dt >= week_start:
+            this_week += 1
+        elif dt >= last_week_start:
+            last_week += 1
+
+    daily = []
+    for i in range(30):
+        day = (window_start + timedelta(days=i)).date()
+        daily.append({
+            "date": day.isoformat(),
+            "count": daily_counts.get(day.isoformat(), 0),
+        })
+
+    return {
+        "daily": daily,
+        "weeks": {
+            "this_week": this_week,
+            "last_week": last_week,
+            "delta": this_week - last_week,
+        },
+        "total_30d": sum(item["count"] for item in daily),
+    }
+
+
+@router.get("/stats/trend")
+async def get_trend(
+    user_id: str = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """投递趋势：近 30 天每日投递量 + 周对比"""
+    now = datetime.now(timezone.utc)
+    apps = db.query(Application).filter(
+        Application.user_id == user_id
+    ).all()
+    return ok(_compute_trend(apps, now), message="获取投递趋势成功")
+
+
+@router.get("/stats/calendar")
+async def get_calendar(
+    month: Optional[str] = Query(None, description="YYYY-MM，默认当月"),
+    tz_offset: int = Query(0, ge=-840, le=840, description="本地时区偏移分钟，传 -new Date().getTimezoneOffset()"),
+    user_id: str = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """投递月历：某月每日投递量 + 当日笔试/面试安排
+
+    - applied：按 applied_at（缺省回退 updated_at）的本地日期聚合，含明细
+    - assessments：status=assessment 且 assessment_deadline 落在该月
+    - interviews：status=interview 且 next_interview_at 落在该月
+    前端传本地时区偏移，日界按用户本地时间切分（与趋势图 UTC 口径不同是有意的）。
+    """
+    now = datetime.now(timezone.utc)
+    local_now = now + timedelta(minutes=tz_offset)
+    if month:
+        try:
+            year, mon = int(month[:4]), int(month[5:7])
+            if not (1 <= mon <= 12):
+                raise ValueError
+        except (ValueError, IndexError):
+            raise BadRequestError("month 格式应为 YYYY-MM")
+    else:
+        year, mon = local_now.year, local_now.month
+
+    apps = db.query(Application).filter(
+        Application.user_id == user_id
+    ).all()
+    result = _compute_calendar(
+        apps, year, mon, tz_offset, local_now.date().isoformat()
+    )
+    return ok(result, message="获取投递月历成功")
+
+
+def _compute_calendar(
+    apps: List[Application],
+    year: int,
+    mon: int,
+    tz_offset: int,
+    today_key: str,
+) -> Dict[str, Any]:
+    """月历聚合核心：投递（含明细）+ 笔试/面试事件，日界按本地时区偏移切分"""
+    month_prefix = f"{year:04d}-{mon:02d}-"
+
+    def _local_key(dt: Optional[datetime]) -> Optional[str]:
+        """UTC 时间 → 本地日期 key（YYYY-MM-DD）"""
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (dt + timedelta(minutes=tz_offset)).date().isoformat()
+
+    days: Dict[str, Dict[str, Any]] = {}
+
+    def _bucket(key: str) -> Dict[str, Any]:
+        if key not in days:
+            days[key] = {
+                "applied": 0,
+                "applied_items": [],
+                "assessments": [],
+                "interviews": [],
+            }
+        return days[key]
+
+    for a in apps:
+        # 当日投递（含明细，供日历详情与今日投递模块使用）
+        applied_dt = _application_date(a)
+        applied_key = _local_key(applied_dt)
+        if applied_key and applied_key.startswith(month_prefix):
+            b = _bucket(applied_key)
+            b["applied"] += 1
+            b["applied_items"].append({
+                "id": a.id,
+                "company": a.company,
+                "position": a.position,
+                "status": a.status,
+                "status_label": VALID_STATUSES.get(a.status, a.status),
+                "applied_at": _iso_utc(applied_dt),
+                "source": a.source,
+            })
+        # 当日笔试
+        if a.status == "assessment" and a.assessment_deadline:
+            key = _local_key(a.assessment_deadline)
+            if key and key.startswith(month_prefix):
+                _bucket(key)["assessments"].append({
+                    "id": a.id,
+                    "company": a.company,
+                    "position": a.position,
+                    "when": a.assessment_deadline.isoformat() if a.assessment_deadline.tzinfo
+                            else a.assessment_deadline.replace(tzinfo=timezone.utc).isoformat(),
+                })
+        # 当日面试
+        if a.status == "interview" and a.next_interview_at:
+            key = _local_key(a.next_interview_at)
+            if key and key.startswith(month_prefix):
+                _bucket(key)["interviews"].append({
+                    "id": a.id,
+                    "company": a.company,
+                    "position": a.position,
+                    "round": a.interview_round,
+                    "when": a.next_interview_at.isoformat() if a.next_interview_at.tzinfo
+                            else a.next_interview_at.replace(tzinfo=timezone.utc).isoformat(),
+                })
+
+    # 投递明细按时间倒序，方便前端直接展示
+    for d in days.values():
+        d["applied_items"].sort(
+            key=lambda x: x.get("applied_at") or "", reverse=True
+        )
+
+    return {
+        "month": f"{year:04d}-{mon:02d}",
+        "today": today_key,
+        "days": days,
+        "total_applied": sum(d["applied"] for d in days.values()),
+    }

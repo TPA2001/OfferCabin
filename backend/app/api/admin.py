@@ -32,6 +32,7 @@ from app.core.config import settings
 from app.core.database import get_db
 from app.core.response import ok, APIError
 from app.core.rate_limit import rate_limit
+from app.core.timeutil import iso_utc
 from app.models.user import User
 from app.models.admin_audit import AdminAuditLog
 from app.models.community import (
@@ -96,7 +97,7 @@ def _admin_info(user: User) -> dict:
         "email": user.email,
         "role": user.role or "user",
         "is_active": user.is_active,
-        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "created_at": iso_utc(user.created_at),
     }
 
 
@@ -120,7 +121,7 @@ def _user_summary(user: User) -> dict:
         "role": user.role or "user",
         "is_active": user.is_active,
         "token_version": user.token_version,
-        "created_at": user.created_at.isoformat() if user.created_at else None,
+        "created_at": iso_utc(user.created_at),
     }
 
 
@@ -549,7 +550,7 @@ def _post_info(post: CommunityPost) -> dict:
         "view_count": post.view_count,
         "like_count": post.like_count,
         "comment_count": post.comment_count,
-        "created_at": post.created_at.isoformat() if post.created_at else None,
+        "created_at": iso_utc(post.created_at),
     }
 
 
@@ -792,7 +793,7 @@ def _audit_info(log: AdminAuditLog) -> dict:
         "target_type": log.target_type,
         "target_id": log.target_id,
         "detail": log.detail,
-        "created_at": log.created_at.isoformat() if log.created_at else None,
+        "created_at": iso_utc(log.created_at),
     }
 
 

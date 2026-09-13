@@ -74,6 +74,14 @@
         style.textContent = `
 .kb-view { padding-bottom: 0; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
 
+/* --- 外部定位高亮（总览提醒直达） --- */
+@keyframes kbFocusFlash {
+    0%, 100% { box-shadow: 0 0 0 0 transparent; }
+    15%, 45%, 75% { box-shadow: 0 0 0 3px color-mix(in srgb, var(--olive) 60%, transparent); }
+    30%, 60%, 90% { box-shadow: 0 0 0 1px transparent; }
+}
+.app-card.kb-focus-flash { animation: kbFocusFlash 2.2s var(--ease) 1; z-index: 1; }
+
 /* --- 顶部一体化工具条 --- */
 .kb-toolbar {
     display: flex;
@@ -733,9 +741,9 @@
             else if (hours >= 1) text = hours + '小时后';
             else text = '即将到来';
         } else {
-            if (days >= 1) text = '逾期' + days + '天';
-            else if (hours >= 1) text = '逾期' + hours + '小时';
-            else text = '已到期';
+            if (days >= 1) text = '已过期' + days + '天';
+            else if (hours >= 1) text = '已过期' + hours + '小时';
+            else text = '已过期';
         }
         return { text: text, urgent: diff < 86400000 };
     }
@@ -1428,7 +1436,9 @@
 
     async function loadApplications() {
         try {
-            const data = await API.get('/applications/');
+            // 看板需要全量数据：不传 limit 会被后端默认 limit=100 截断，
+            // 投递数超过 100 后各列人数会悄悄变少（已投递列尤其明显）
+            const data = await API.get('/applications/?limit=500');
             state.applications = Array.isArray(data) ? data : (data && data.items) || [];
         } catch (e) {
             state.applications = [];
@@ -1654,12 +1664,26 @@
 
     // ============ 挂载 / 清理 ============
 
-    async function mount(container) {
+    function consumeFocus(focusId) {
+        if (!focusId) return;
+        const app = state.applications.find(a => a.id === focusId);
+        if (!app) return;
+        const card = root.querySelector('.app-card[data-id="' + CSS.escape(focusId) + '"]');
+        if (card) {
+            card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            card.classList.add('kb-focus-flash');
+            setTimeout(() => card.classList.remove('kb-focus-flash'), 2500);
+        }
+        setTimeout(() => openEditModal(app), 300);
+    }
+
+    async function mount(container, params) {
         root = container;
         injectStyles();
         root.innerHTML = renderSkeleton();
         bindEvents();
         await loadAll();
+        consumeFocus(params && params.focus);
     }
 
     function cleanup() {

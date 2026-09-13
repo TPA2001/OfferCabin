@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
+from app.core.timeutil import iso_utc
 from app.models.application import Application
 from ..runtime.base_tool import BaseTool, ToolResult
 
@@ -423,12 +424,12 @@ class QueryApplicationsTool(BaseTool):
                     "priority": a.priority or "medium",
                     "source": a.source,
                     "interview_round": a.interview_round,
-                    "next_interview_at": a.next_interview_at.isoformat() if a.next_interview_at else None,
-                    "assessment_deadline": a.assessment_deadline.isoformat() if a.assessment_deadline else None,
+                    "next_interview_at": iso_utc(a.next_interview_at),
+                    "assessment_deadline": iso_utc(a.assessment_deadline),
                     "offer_salary": a.offer_salary,
                     "offer_status": a.offer_status,
-                    "applied_at": a.applied_at.isoformat() if a.applied_at else None,
-                    "updated_at": a.updated_at.isoformat() if a.updated_at else None,
+                    "applied_at": iso_utc(a.applied_at),
+                    "updated_at": iso_utc(a.updated_at),
                     "notes": a.notes,
                     "tags": a.tags,
                     "job_url": a.job_url,
