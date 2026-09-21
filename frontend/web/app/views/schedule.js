@@ -44,6 +44,8 @@
     width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-size: 0.95rem; flex: none;
 }
 .sc-chip.p-assessment .sc-ico { background: var(--st-assessment-soft); color: var(--st-assessment-deep); }
+.sc-chip.p-quiz      .sc-ico { background: var(--st-assessment-soft); color: var(--st-assessment-deep); }
+.sc-chip.p-written   .sc-ico { background: var(--st-interview-soft);  color: var(--st-interview-deep); }
 .sc-chip.p-interview  .sc-ico { background: var(--st-interview-soft);  color: var(--st-interview-deep); }
 .sc-chip.p-ai         .sc-ico { background: color-mix(in srgb, #0ea5e9 12%, var(--paper-light)); color: #0c7bb4; }
 .sc-chip.p-offer      .sc-ico { background: var(--st-offer-soft); color: var(--st-offer-deep); }
@@ -58,6 +60,8 @@
 .sc-group-title { font-size: 0.95rem; font-weight: 700; color: var(--ink); letter-spacing: 0.2px; }
 .sc-group-title::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 0.45rem; transform: rotate(-3deg); }
 .sc-group-title.g-assessment::before { background: var(--st-assessment); }
+.sc-group-title.g-quiz::before        { background: var(--st-assessment); }
+.sc-group-title.g-written::before     { background: var(--st-interview); }
 .sc-group-title.g-interview::before  { background: var(--st-interview); }
 .sc-group-title.g-ai::before         { background: #0ea5e9; }
 .sc-group-title.g-offer::before      { background: var(--st-offer); }
@@ -136,6 +140,12 @@
     function isAiInterview(a) {
         const t = a && a.interview_type;
         return !!t && /AI/i.test(t);
+    }
+
+    // 区分「笔试」与「测评」：带 笔试/编程/技术 字样归为笔试，其余（行测/性格/AI测评）归为测评
+    function isWritten(a) {
+        const t = ((a && a.assessment_type) || '').toLowerCase();
+        return /笔试|编程|code|编码|技术/.test(t);
     }
 
     // 把 followups 条目规整为视图统一结构
@@ -232,9 +242,9 @@
     // ============ 渲染 ============
 
     function renderSummary(pending, doneCount) {
-        const orders = ['assessment', 'interview', 'ai', 'offer', 'done'];
-        const labels = { assessment: '待笔试', interview: '待面试', ai: '待AI面试', offer: '待回复Offer', done: '已完成' };
-        const icons = { assessment: '✍', interview: '🎤', ai: '🤖', offer: '🎉', done: '✓' };
+        const orders = ['quiz', 'written', 'ai', 'interview', 'offer', 'done'];
+        const labels = { quiz: '测评', written: '笔试', ai: 'AI面试', interview: '真人面试', offer: '待回复Offer', done: '已完成' };
+        const icons = { quiz: '🧠', written: '✍', ai: '🤖', interview: '🎤', offer: '🎉', done: '✓' };
         return `<div class="sc-summary stagger">${orders.map(key => {
             const n = key === 'done' ? (doneCount || 0) : (pending[key] || 0);
             return `
@@ -258,9 +268,10 @@
         const aiTag = { text: 'AI 面', cls: 'ai' };
         const mianTag = { text: '真人' };
         return [
-            { key: 'assessment', title: '待笔试 · 截止时间', css: 'g-assessment', tag: null, ...splitDone(fu.assessments) },
-            { key: 'interview', title: '待面试', css: 'g-interview', tag: mianTag, ...splitDone(fu.interviews.filter(i => !isAiInterview(i))) },
-            { key: 'ai', title: '待AI面试', css: 'g-ai', tag: aiTag, ...splitDone(fu.interviews.filter(isAiInterview)) },
+            { key: 'quiz', title: '测评', css: 'g-quiz', tag: null, ...splitDone(fu.assessments.filter(a => !isWritten(a))) },
+            { key: 'written', title: '笔试', css: 'g-written', tag: null, ...splitDone(fu.assessments.filter(isWritten)) },
+            { key: 'ai', title: 'AI面试', css: 'g-ai', tag: aiTag, ...splitDone(fu.interviews.filter(isAiInterview)) },
+            { key: 'interview', title: '真人面试', css: 'g-interview', tag: mianTag, ...splitDone(fu.interviews.filter(i => !isAiInterview(i))) },
             { key: 'offer', title: '待回复 Offer', css: 'g-offer', tag: null, ...splitDone(fu.offers) },
         ];
     }
@@ -299,7 +310,7 @@
             <div class="view-title-row" style="margin-bottom:1rem;">
                 <span class="header-eyebrow">SCHEDULE</span>
                 <h1>日程安排</h1>
-                <p class="view-subtitle">我的求职日程：笔试、面试与回复截止</p>
+                <p class="view-subtitle">我的求职日程：测评、笔试与面试提醒</p>
                 <span class="sc-datestamp">${esc(bjNowStamp())}</span>
             </div>
             ${state.loading && !state.followups ? avatar() : (
@@ -325,7 +336,7 @@
         const pending = {};
         let doneAll = [];
         groups.forEach(g => { pending[g.key] = g.pending.length; doneAll = doneAll.concat(g.done); });
-        const totalPending = pending.assessment + pending.interview + pending.ai + pending.offer;
+        const totalPending = pending.quiz + pending.written + pending.ai + pending.interview + pending.offer;
         let body = groups.map(groupPendingHtml).join('');
         if (totalPending === 0) {
             body = `<div class="sc-empty-state"><div class="sc-big">🎉</div><div>当前没有待办日程，好好休息一下～</div></div>`;
