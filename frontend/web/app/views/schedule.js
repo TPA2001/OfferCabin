@@ -2,7 +2,7 @@
  * OfferCabin 日程视图
  * -----------------------------------------
  * 基于 /applications/stats/followups 展示求职日程：
- *   待笔试（截止时间）、待面试、待AI面试、待回复Offer（截止时间）、停滞投递
+ *   待笔试（截止时间）、待面试、待AI面试、待回复Offer（截止时间）
  * 时间统一按北京时间渲染（OC_TIME），点击条目直达看板处理。
  */
 (function (global) {
@@ -47,7 +47,7 @@
 .sc-chip.p-interview  .sc-ico { background: var(--st-interview-soft);  color: var(--st-interview-deep); }
 .sc-chip.p-ai         .sc-ico { background: color-mix(in srgb, #0ea5e9 12%, var(--paper-light)); color: #0c7bb4; }
 .sc-chip.p-offer      .sc-ico { background: var(--st-offer-soft); color: var(--st-offer-deep); }
-.sc-chip.p-stale      .sc-ico { background: var(--st-assessment-soft); color: var(--st-assessment-deep); }
+.sc-chip.p-done       .sc-ico { background: var(--st-offer-soft); color: var(--st-offer-deep); }
 .sc-chip .sc-cnum { font-size: 1.25rem; font-weight: 700; line-height: 1; font-family: var(--font-mono, monospace); color: var(--ink); }
 .sc-chip .sc-clabel { font-size: 0.75rem; color: var(--ink-soft); margin-top: 0.15rem; }
 .sc-chip.zero { opacity: 0.55; }
@@ -61,8 +61,7 @@
 .sc-group-title.g-interview::before  { background: var(--st-interview); }
 .sc-group-title.g-ai::before         { background: #0ea5e9; }
 .sc-group-title.g-offer::before      { background: var(--st-offer); }
-.sc-group-title.g-stale::before      { background: var(--st-assessment); opacity: .6; }
-.sc-group-title.g-offer, .sc-group-title.g-stale { color: var(--ink-soft); }
+.sc-group-title.g-offer { color: var(--ink-soft); }
 .sc-group-count { font-size: 0.72rem; color: var(--ink-faint); font-family: var(--font-mono); }
 .sc-group .sc-empty { font-size: 0.78rem; color: var(--ink-faint); padding: 0.25rem 0.1rem; }
 
@@ -232,18 +231,21 @@
 
     // ============ 渲染 ============
 
-    function renderSummary(pending) {
-        const orders = ['assessment', 'interview', 'ai', 'offer', 'stale'];
-        const labels = { assessment: '待笔试', interview: '待面试', ai: '待AI面试', offer: '待回复Offer', stale: '停滞投递' };
-        const icons = { assessment: '✍', interview: '🎤', ai: '🤖', offer: '🎉', stale: '⏰' };
-        return `<div class="sc-summary stagger">${orders.map(key => `
-            <div class="sc-chip p-${key} ${(pending[key] || 0) === 0 ? 'zero' : ''}">
+    function renderSummary(pending, doneCount) {
+        const orders = ['assessment', 'interview', 'ai', 'offer', 'done'];
+        const labels = { assessment: '待笔试', interview: '待面试', ai: '待AI面试', offer: '待回复Offer', done: '已完成' };
+        const icons = { assessment: '✍', interview: '🎤', ai: '🤖', offer: '🎉', done: '✓' };
+        return `<div class="sc-summary stagger">${orders.map(key => {
+            const n = key === 'done' ? (doneCount || 0) : (pending[key] || 0);
+            return `
+            <div class="sc-chip p-${key} ${n === 0 ? 'zero' : ''}">
                 <span class="sc-ico">${icons[key]}</span>
                 <div>
-                    <div class="sc-cnum">${pending[key] || 0}</div>
+                    <div class="sc-cnum">${n}</div>
                     <div class="sc-clabel">${labels[key]}</div>
                 </div>
-            </div>`).join('')}
+            </div>`;
+        }).join('')}
         </div>`;
     }
 
@@ -260,7 +262,6 @@
             { key: 'interview', title: '待面试', css: 'g-interview', tag: mianTag, ...splitDone(fu.interviews.filter(i => !isAiInterview(i))) },
             { key: 'ai', title: '待AI面试', css: 'g-ai', tag: aiTag, ...splitDone(fu.interviews.filter(isAiInterview)) },
             { key: 'offer', title: '待回复 Offer', css: 'g-offer', tag: null, ...splitDone(fu.offers) },
-            { key: 'stale', title: '停滞投递', css: 'g-stale', tag: null, ...splitDone(fu.stale) },
         ];
     }
 
@@ -316,7 +317,6 @@
             return `<div class="sc-empty-state"><div class="sc-big">🗓</div><div>暂无日程数据</div></div>`;
         }
         const fu = {
-            stale: state.followups.stale || [],
             assessments: state.followups.pending_assessments || state.followups.assessments || [],
             interviews: state.followups.upcoming_interviews || state.followups.interviews || [],
             offers: state.followups.pending_offers || state.followups.offers || [],
@@ -325,14 +325,14 @@
         const pending = {};
         let doneAll = [];
         groups.forEach(g => { pending[g.key] = g.pending.length; doneAll = doneAll.concat(g.done); });
-        const totalPending = pending.assessment + pending.interview + pending.ai + pending.offer + pending.stale;
+        const totalPending = pending.assessment + pending.interview + pending.ai + pending.offer;
         let body = groups.map(groupPendingHtml).join('');
         if (totalPending === 0) {
             body = `<div class="sc-empty-state"><div class="sc-big">🎉</div><div>当前没有待办日程，好好休息一下～</div></div>`;
         }
         body += doneHtml(doneAll);
         return `
-            ${renderSummary(pending)}
+            ${renderSummary(pending, doneAll.length)}
             ${body}
         `;
     }
