@@ -499,19 +499,15 @@
 
     function formatDate(ts) {
         if (!ts) return '';
-        const d = new Date(ts);
-        if (isNaN(d.getTime())) return '';
-        return d.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
+        const b = global.OC_TIME.toBJDate(ts);
+        if (!b) return '';
+        const p = n => String(n).padStart(2, '0');
+        return b.getUTCFullYear() + '-' + p(b.getUTCMonth() + 1) + '-' + p(b.getUTCDate());
     }
 
     function formatDateTime(ts) {
         if (!ts) return '';
-        const d = new Date(ts);
-        if (isNaN(d.getTime())) return '';
-        return d.toLocaleString('zh-CN', {
-            year: 'numeric', month: '2-digit', day: '2-digit',
-            hour: '2-digit', minute: '2-digit',
-        });
+        return global.OC_TIME.bjDateTime(ts);
     }
 
     function formatRelative(ts) {

@@ -22,6 +22,7 @@ from app.core.auth import get_current_user
 from app.core.database import get_db
 from app.core.response import ok, BadRequestError, NotFoundError
 from app.core.timeutil import iso_utc as _iso_utc
+from app.core.timeutil import parse_dt_cn as _parse_dt_cn
 from app.models.application import Application
 
 
@@ -134,6 +135,7 @@ class ApplicationUpdate(BaseModel):
     hr_contact: Optional[str] = None
     priority: Optional[str] = None
     sort_order: Optional[int] = None
+    completed: Optional[bool] = None  # 阶段是否已完成（日程页勾选，跨设备持久化）
 
 
 class ApplicationOut(BaseModel):
@@ -190,6 +192,7 @@ def _to_dict(a: Application) -> dict:
         "assessment_deadline": _iso_utc(a.assessment_deadline),
         "offer_status": a.offer_status,
         "offer_status_label": OFFER_STATUSES.get(a.offer_status) if a.offer_status else None,
+        "completed": bool(a.completed),
         "offer_salary": a.offer_salary,
         "offer_location": a.offer_location,
         "offer_deadline": _iso_utc(a.offer_deadline),
@@ -206,19 +209,12 @@ def _to_dict(a: Application) -> dict:
 
 
 def _parse_dt(val: Optional[str]) -> Optional[datetime]:
-    """从 ISO 字符串解析为 datetime，容错"""
-    if not val:
-        return None
-    try:
-        # 处理 'Z' 后缀
-        if val.endswith("Z"):
-            val = val[:-1] + "+00:00"
-        dt = datetime.fromisoformat(val)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except Exception:
-        return None
+    """ISO 字符串 → 入库用的 UTC naive datetime
+
+    通过 timeutil.parse_dt_cn 统一处理：无时区输入按北京时间(+8)解析，
+    再换算为 UTC naive 入库（与 iso_utc 「naive 视为 UTC」的读出口径配对）。
+    """
+    return _parse_dt_cn(val, as_utc_naive=True)
 
 
 def _cleanup_status_fields(app: Application, status: str) -> None:
@@ -484,7 +480,7 @@ async def get_by_company(
             "reply_rate": f"{(c['replied'] / c['total'] * 100):.0f}%" if c["total"] else "0%",
             "offer_rate": f"{(c['offer'] / c['total'] * 100):.0f}%" if c["total"] else "0%",
             "latest_status_label": VALID_STATUSES.get(c["latest_status"], c["latest_status"]) if c["latest_status"] else None,
-            "latest_at": latest_at.isoformat() if latest_at else None,
+            "latest_at": _iso_utc(latest_at),
         })
     # 按投递数降序
     result.sort(key=lambda x: -x["total"])
@@ -653,6 +649,8 @@ async def update_application(
         app.priority = body.priority
     if "sort_order" in provided:
         app.sort_order = body.sort_order or 0
+    if "completed" in provided:
+        app.completed = body.completed or False
 
     # 基本字段（None 清空）
     for field in ("company", "position", "job_url", "source", "notes", "tags"):

@@ -820,12 +820,22 @@
         return 0;
     }
 
-    function fmtHours(h) {
+    /**
+     * 面试/测评专用的阶段化时间文案（与看板 formatStageCountdown 口径一致）
+     * - 未来：X小时后 / X天后
+     * - 过去 <=48h：已面完/已截止（中性，等结果）
+     * - 过去 >48h：追加「· 待推进」，提醒更新状态
+     */
+    function fmtHoursStage(h, kind) {
         if (h == null) return '';
         if (h < 0) {
             const a = Math.abs(h);
-            if (a < 24) return '已过期 ' + Math.max(1, Math.round(a)) + ' 小时';
-            return '已过期 ' + Math.round(a / 24) + ' 天';
+            const done = kind === 'assessment' ? '已截止' : '已面完';
+            let text;
+            if (a < 24) text = done + ' ' + Math.max(1, Math.round(a)) + ' 小时';
+            else text = done + ' ' + Math.round(a / 24) + ' 天';
+            if (a >= 48) text += ' · 待推进';
+            return text;
         }
         if (h < 24) return Math.round(h) + '小时后';
         return Math.round(h / 24) + '天后';
@@ -837,19 +847,12 @@
 
     function isToday(iso) {
         if (!iso) return false;
-        const d = new Date(iso);
-        if (isNaN(d.getTime())) return false;
-        const now = new Date();
-        return d.getFullYear() === now.getFullYear() &&
-            d.getMonth() === now.getMonth() &&
-            d.getDate() === now.getDate();
+        return global.OC_TIME.isBjToday(iso);
     }
 
     function fmtClock(iso) {
-        const d = new Date(iso);
-        if (isNaN(d.getTime())) return '';
-        const p = n => String(n).padStart(2, '0');
-        return p(d.getHours()) + ':' + p(d.getMinutes());
+        if (!iso) return '';
+        return global.OC_TIME.bjClock(iso);
     }
 
     function normalizeFollowups(f) {
@@ -872,17 +875,20 @@
     }
 
     function todayStamp() {
-        const d = new Date();
+        const b = global.OC_TIME.bjNow();
         const p = n => String(n).padStart(2, '0');
-        const wk = '日一二三四五六'[d.getDay()];
-        return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} · 周${wk}`;
+        const wk = '日一二三四五六'[b.getUTCDay()];
+        return `${b.getUTCFullYear()}/${p(b.getUTCMonth() + 1)}/${p(b.getUTCDate())} · 周${wk}`;
     }
 
     const WD = '日一二三四五六';
     function fmtDayLabel(iso) {
-        const d = new Date(iso + 'T00:00:00');
-        if (isNaN(d.getTime())) return iso;
-        return `${d.getMonth() + 1}月${d.getDate()}日 · 周${WD[d.getDay()]}`;
+        // dateKey 形如 YYYY-MM-DD，直接拆解，避免 new Date('YYYY-MM-DD') 的 UTC/本地歧义
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || '');
+        if (!m) return iso;
+        // 以"构造出的中午时刻"求星期，规避日界偏移：得到的是该日历日的真实星期
+        const b = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], 12, 0, 0));
+        return `${+m[2]}月${+m[3]}日 · 周${WD[b.getUTCDay()]}`;
     }
 
     function p2(n) { return String(n).padStart(2, '0'); }
@@ -902,7 +908,9 @@
                 id: a.id,
                 kind: kind,
                 cls: kind + (overdue ? ' overdue' : ''),
-                time: overdue ? fmtHours(a.hours_until) : fmtClock(a.when),
+                // 已结束的面/笔试用阶段文案，而非「已过期」
+                time: overdue ? fmtHoursStage(a.hours_until, kind) : fmtClock(a.when),
+                label: kind === 'interview' ? (overdue ? '已面完' : '面试') : (overdue ? '笔试已截止' : '笔试截止'),
                 company: a.company,
                 position: a.position,
             });
@@ -921,7 +929,7 @@
                 ${items.map(it => `
                 <div class="ov-today-chip ${it.cls}" data-id="${esc(it.id)}" title="点击处理">
                     <span class="ov-today-time">${esc(it.time)}</span>
-                    <span class="ov-today-label">${it.kind === 'interview' ? '面试' : '笔试截止'}</span>
+                    <span class="ov-today-label">${esc(it.label)}</span>
                     <span class="ov-today-co">${esc(it.company)} · ${esc(it.position)}</span>
                 </div>`).join('')}
             </div>
@@ -1115,7 +1123,8 @@
 
     async function loadCalendar(month) {
         try {
-            const off = -new Date().getTimezoneOffset();
+            // 统一北京时间（UTC+8）：日界按北京时间切分，不随浏览器时区变化
+            const off = 480;
             const q = month ? `month=${encodeURIComponent(month)}&` : '';
             state.calendar = await API.get(`/applications/stats/calendar?${q}tz_offset=${off}`);
             state.calMonth = state.calendar.month;
@@ -1213,8 +1222,8 @@
     function calEventHtml(ev, kind, past) {
         const when = ev.when ? fmtClock(ev.when) : '';
         const label = kind === 'assessment'
-            ? (past ? '笔试·已过期' : '笔试' + (when ? ' ' + when : ''))
-            : (past ? '面试·已过期' : '面试' + (when ? ' ' + when : '') + (ev.round ? ' · 第' + ev.round + '轮' : ''));
+            ? (past ? '笔试·已截止' : '笔试' + (when ? ' ' + when : ''))
+            : (past ? '面试·已进行' : '面试' + (when ? ' ' + when : '') + (ev.round ? ' · 第' + ev.round + '轮' : ''));
         return `
         <div class="ov-cal-ev ev-${kind}${past ? ' ev-past' : ''}" data-id="${esc(ev.id)}" title="点击处理">
             <span class="ev-tag">${esc(label)}</span>
@@ -1504,15 +1513,15 @@
                 render: a => `${esc(a.company)} · ${esc(a.position)} — 等待${a.stale_days || 0}天`,
             },
             {
-                cls: 'assessment', title: '待完成笔试', icon: '✍',
+                cls: 'assessment', title: '笔试进行中', icon: '✍',
                 items: fu.assessments,
-                render: a => `${esc(a.company)} · ${esc(a.position)} — ${a.hours_until == null ? '未设置截止时间' : esc(fmtHours(a.hours_until))}`,
+                render: a => `${esc(a.company)} · ${esc(a.position)} — ${a.hours_until == null ? '未设置截止时间' : esc(fmtHoursStage(a.hours_until, 'assessment'))}`,
                 itemCls: timeCls,
             },
             {
-                cls: 'interview', title: '即将面试', icon: '🎤',
+                cls: 'interview', title: '面试安排', icon: '🎤',
                 items: fu.interviews,
-                render: a => `${esc(a.company)} · ${esc(a.position)} — ${a.hours_until == null ? '未安排时间' : esc(fmtHours(a.hours_until))}`,
+                render: a => `${esc(a.company)} · ${esc(a.position)} — ${a.hours_until == null ? '未安排时间' : esc(fmtHoursStage(a.hours_until, 'interview'))}`,
                 itemCls: timeCls,
             },
             {

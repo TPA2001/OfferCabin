@@ -947,12 +947,10 @@
             listEl.innerHTML = '<div class="ch-rail-empty">还没有对话记录<br>点击上方「新的对话」开始 🌱</div>';
             return;
         }
-        // 按时间分桶：今天 / 更早
+        // 按时间分桶：今天 / 更早（以北京时间为日界）
         const buckets = { today: [], earlier: [] };
-        const startToday = new Date(); startToday.setHours(0, 0, 0, 0);
         state.sessions.forEach(s => {
-            const d = new Date(s.updated_at);
-            buckets[(!isNaN(d) && d >= startToday) ? 'today' : 'earlier'].push(s);
+            buckets[global.OC_TIME.isBjToday(s.updated_at) ? 'today' : 'earlier'].push(s);
         });
         const groups = [
             { key: 'today', label: '今天', items: buckets.today },
@@ -990,14 +988,13 @@
     function fmtSessionTime(iso) {
         if (!iso) return '';
         const d = new Date(iso);
-        if (isNaN(d)) return '';
-        const now = new Date();
-        const diff = now - d;
+        if (isNaN(d.getTime())) return '';
+        const now = Date.now();
+        const diff = now - d.getTime();
         if (diff < 60000) return '刚刚';
         if (diff < 3600000) return Math.floor(diff / 60000) + ' 分钟前';
         if (diff < 86400000) return Math.floor(diff / 3600000) + ' 小时前';
-        const pad = n => String(n).padStart(2, '0');
-        return d.getMonth() + 1 + '-' + d.getDate() + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return global.OC_TIME.bjDateTime(iso);
     }
 
     function bindSessionEvents() {

@@ -475,3 +475,92 @@ class TestCalendarStats:
         cal = self._cal(apps, 2026, 8)
         assert cal["days"] == {}
         assert cal["total_applied"] == 0
+
+
+class TestParseDtTimezone:
+    """_parse_dt 时区归一化测试（时区 bug 回归）
+
+    背景：SQLite 的 DateTime 绑定会静默丢弃 tzinfo 而不做时区换算，
+    若 _parse_dt 保留 +08:00 等偏移入库，读出时间会整体偏移 N 小时
+    （如北京时间 19:00 面试在前端显示为「10小时后」而非「3小时后」）。
+    修复：统一 astimezone(UTC) 后以 naive UTC 入库，
+    与 app.core.timeutil.iso_utc「naive 视为 UTC」的读出口径配对。
+    """
+
+    def test_positive_offset_converted_to_utc_naive(self):
+        """+08:00 偏移必须换算为 UTC naive（核心回归：19:00+08:00 → 11:00Z）"""
+        from app.api.applications import _parse_dt
+
+        dt = _parse_dt("2026-09-18T19:00:00+08:00")
+        assert dt == datetime(2026, 9, 18, 11, 0, 0)
+        assert dt.tzinfo is None
+
+    def test_negative_offset_converted_to_utc_naive(self):
+        """负偏移（如美东 -04:00）同样换算为 UTC naive"""
+        from app.api.applications import _parse_dt
+
+        dt = _parse_dt("2026-09-18T08:00:00-04:00")
+        assert dt == datetime(2026, 9, 18, 12, 0, 0)
+        assert dt.tzinfo is None
+
+    def test_z_suffix_converted_to_utc_naive(self):
+        """Z 后缀（UTC）解析为 UTC naive"""
+        from app.api.applications import _parse_dt
+
+        dt = _parse_dt("2026-09-18T11:00:00Z")
+        assert dt == datetime(2026, 9, 18, 11, 0, 0)
+        assert dt.tzinfo is None
+
+    def test_naive_input_treated_as_beijing(self):
+        """无时区输入视为北京时间（UTC+8）：11:00 北京 → 03:00Z 入库
+
+        这是本项目统一的输入约定：面向用户的时间默认北京时区，
+        naive 字符串按北京时间换算为 UTC naive，避免前端再转一次导致 +8h 偏移。
+        """
+        from app.api.applications import _parse_dt
+
+        dt = _parse_dt("2026-09-18T11:00:00")
+        assert dt == datetime(2026, 9, 18, 3, 0, 0)
+        assert dt.tzinfo is None
+
+    def test_zero_offset_converted_to_utc_naive(self):
+        """+00:00 显式 UTC 也归一为 naive"""
+        from app.api.applications import _parse_dt
+
+        dt = _parse_dt("2026-09-18T11:00:00+00:00")
+        assert dt == datetime(2026, 9, 18, 11, 0, 0)
+        assert dt.tzinfo is None
+
+    def test_roundtrip_matches_iso_utc_reader(self):
+        """写入值经 SQLite 往返后，读出口径（iso_utc）应还原为同一时刻"""
+        from app.api.applications import _parse_dt
+        from app.core.timeutil import iso_utc
+
+        stored = _parse_dt("2026-09-18T19:00:00+08:00")
+        assert iso_utc(stored) == "2026-09-18T11:00:00+00:00"
+
+    def test_storage_roundtrip_via_db(self, db_session):
+        """端到端：带偏移时间入库 → 读出 naive 值等于 UTC naive（SQLite 丢 tzinfo 场景回归）"""
+        from app.api.applications import _parse_dt
+
+        app = _make_app(app_id="tz-1", status="interview",
+                        next_interview_at=_parse_dt("2026-09-18T19:00:00+08:00"))
+        db_session.add(app)
+        db_session.commit()
+        db_session.expire(app)  # 强制从 SQLite 重新读取
+
+        assert app.next_interview_at == datetime(2026, 9, 18, 11, 0, 0)
+
+    def test_none_returns_none(self):
+        """None 输入透传 None"""
+        from app.api.applications import _parse_dt
+
+        assert _parse_dt(None) is None
+        assert _parse_dt("") is None
+
+    def test_invalid_string_returns_none(self):
+        """非法时间串容错返回 None，不抛异常"""
+        from app.api.applications import _parse_dt
+
+        assert _parse_dt("not-a-date") is None
+        assert _parse_dt("2026-13-99T99:99:99") is None

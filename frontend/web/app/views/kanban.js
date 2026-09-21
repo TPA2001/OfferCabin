@@ -45,6 +45,8 @@
     const ASSESSMENT_TYPES = ['AI测评', '在线笔试', '行测', '性格测试'];
     // 面试类型枚举（表单下拉 + 卡片徽标）
     const INTERVIEW_TYPES = ['AI面试', '真人面试'];
+    // 面试轮次标签（卡片徽标 + 表单下拉）
+    const INTERVIEW_ROUND_LABELS = { 1: '一面', 2: '二面', 3: '三面', 4: 'HR面', 5: '加面' };
 
     // ============ 状态 ============
 
@@ -402,6 +404,9 @@
 .badge-it .bdot { background: var(--olive); }
 .badge-it.ai { background: color-mix(in srgb, var(--info) 12%, var(--card)); color: color-mix(in srgb, var(--info) 85%, var(--ink)); }
 .badge-it.ai .bdot { background: var(--info); }
+/* 面试轮次徽标（一面 / 二面 / …）—— 中性主色，与面试类型徽标并列 */
+.badge-rd { background: color-mix(in srgb, var(--st-interview) 12%, var(--card)); color: var(--st-interview-deep); }
+.badge-rd .bdot { background: var(--st-interview); }
 .card-countdown {
     font-size: 0.72rem;
     padding: 0.22rem 0.5rem;
@@ -421,6 +426,12 @@
     color: var(--ink-faint);
     font-style: italic;
     font-weight: 400;
+}
+/* 已面完 / 笔试已截止 · 等结果 / 待推进 —— 黄色提示推进状态，区别于 urgent 红 */
+.card-countdown.awaiting {
+    background: color-mix(in srgb, var(--warn) 14%, var(--card));
+    color: color-mix(in srgb, var(--warn) 80%, var(--ink));
+    font-weight: 600;
 }
 .card-stale {
     font-size: 0.7rem;
@@ -672,18 +683,12 @@
 
     function toLocalInput(iso) {
         if (!iso) return '';
-        const d = new Date(iso);
-        if (isNaN(d.getTime())) return '';
-        const pad = n => String(n).padStart(2, '0');
-        return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
-            'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+        return global.OC_TIME.isoToLocalInput(iso);
     }
 
     function fromLocalInput(val) {
         if (!val) return null;
-        const d = new Date(val);
-        if (isNaN(d.getTime())) return null;
-        return d.toISOString();
+        return global.OC_TIME.localInputToISO(val);
     }
 
     function formatDaysWaiting(appliedAt) {
@@ -699,21 +704,21 @@
         return Math.floor(days / 365) + '年前';
     }
 
-    /** 投递时间：短格式 "MM-DD · 3天前"（跨年带年份），完整格式 "YYYY-MM-DD HH:mm" 用于悬浮提示 */
+    /** 投递时间：短格式 "MM-DD · 3天前"（跨年带年份），完整格式 "YYYY-MM-DD HH:mm"（北京时间，用于悬浮提示） */
     function formatAppliedAt(appliedAt) {
         if (!appliedAt) return null;
-        const d = new Date(appliedAt);
-        if (isNaN(d.getTime())) return null;
+        const bj = global.OC_TIME.toBJDate(appliedAt);
+        if (!bj) return null;
         const pad = n => String(n).padStart(2, '0');
-        const now = new Date();
-        const md = pad(d.getMonth() + 1) + '-' + pad(d.getDate());
-        const sameYear = d.getFullYear() === now.getFullYear();
-        const datePart = sameYear ? md : String(d.getFullYear()).slice(2) + '-' + md;
+        const nowBj = global.OC_TIME.bjNow();
+        const md = pad(bj.getUTCMonth() + 1) + '-' + pad(bj.getUTCDate());
+        const sameYear = bj.getUTCFullYear() === nowBj.getUTCFullYear();
+        const datePart = sameYear ? md : String(bj.getUTCFullYear()).slice(2) + '-' + md;
         const rel = formatDaysWaiting(appliedAt);
         return {
             short: rel && rel !== '待投递' ? datePart + ' · ' + rel : datePart,
             dateOnly: datePart,  // 纯投递日期（MM-DD 或 YY-MM-DD），不附加「今天/X天前」等相对提示
-            full: d.getFullYear() + '-' + md + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()),
+            full: bj.getUTCFullYear() + '-' + md + ' ' + pad(bj.getUTCHours()) + ':' + pad(bj.getUTCMinutes()),
         };
     }
 
@@ -746,6 +751,29 @@
             else text = '已过期';
         }
         return { text: text, urgent: diff < 86400000 };
+    }
+
+    /**
+     * 面试/测评的时间展示：区分「进行前」与「已结束」两种语义
+     * - 未来 <=24h：urgent 红（提醒准备）；>24h：普通倒计时
+     * - 过去 <=48h：已面完/已截止 · 等结果（黄色，引导更新结果）
+     * - 过去 >48h：已面完 X 天 · 待推进（黄色，提醒推进状态：二面/offer/挂）
+     * - offer 截止保持「已过期」语义（formatCountdown）
+     */
+    function formatStageCountdown(c) {
+        const d = new Date(c.ts);
+        if (isNaN(d.getTime())) return { text: '', cls: '' };
+        const diff = d.getTime() - Date.now();
+        const abs = Math.abs(diff);
+        const days = Math.floor(abs / 86400000);
+        const hours = Math.floor((abs % 86400000) / 3600000);
+        if (diff > 0) {
+            const text = days >= 1 ? days + '天后' : (hours >= 1 ? hours + '小时后' : '即将开始');
+            return { text: text, cls: diff < 86400000 ? 'urgent' : '' };
+        }
+        const done = c.kind === 'assessment' ? '已截止' : '已面完';
+        if (days >= 2) return { text: done + days + '天 · 待推进', cls: 'awaiting' };
+        return { text: done + ' · 等结果', cls: 'awaiting' };
     }
 
     // ============ 渲染 ============
@@ -898,17 +926,24 @@
         return `<span class="card-badge badge-rej" title="${esc(title)}"><span class="bdot"></span>${esc(stageLabel)}</span>`;
     }
 
-    // 环节徽标：测评类型（assessment） / 面试类型（AI面试 / 真人面试） / 拒绝原因
+    // 环节徽标：测评类型（assessment） / 面试轮次+类型（interview） / 拒绝原因
     function stageBadges(app) {
         const at = pick(app, 'assessment_type');
         const it = pick(app, 'interview_type');
+        const rd = pick(app, 'interview_round');
         const b = [];
         if (app.status === 'assessment' && at) {
             b.push(`<span class="card-badge badge-at"><span class="bdot"></span>${esc(at)}</span>`);
         }
-        if (app.status === 'interview' && it) {
-            const ai = it === 'AI面试' ? ' ai' : '';
-            b.push(`<span class="card-badge badge-it${ai}"><span class="bdot"></span>${esc(it)}</span>`);
+        if (app.status === 'interview') {
+            // 轮次徽标：让「面试中」一眼看出进行到第几轮
+            if (rd && INTERVIEW_ROUND_LABELS[rd]) {
+                b.push(`<span class="card-badge badge-rd"><span class="bdot"></span>${esc(INTERVIEW_ROUND_LABELS[rd])}</span>`);
+            }
+            if (it) {
+                const ai = it === 'AI面试' ? ' ai' : '';
+                b.push(`<span class="card-badge badge-it${ai}"><span class="bdot"></span>${esc(it)}</span>`);
+            }
         }
         if (app.status === 'rejected') {
             const rej = rejectionBadge(app);
@@ -945,20 +980,23 @@
         const applied = formatAppliedAt(pick(app, 'applied_at'));
 
         // 倒计时（按状态显示相关字段；缺失时给出可操作的提示，与跟进提醒口径一致）
+        // 面试/测评区分「进行前」与「已结束」：过去的时间显示「已面完/已截止 · 等结果/待推进」，而非误导性的「已过期」
         const countdowns = [];
         if (status === 'assessment') {
             const dl = pick(app, 'assessment_deadline');
-            if (dl) countdowns.push({ label: '笔试', ts: dl });
-            else countdowns.push({ label: '笔试截止时间未设置', ts: null });
+            countdowns.push(dl
+                ? { label: '笔试', ts: dl, kind: 'assessment' }
+                : { label: '笔试截止时间未设置', ts: null });
         }
         if (status === 'interview') {
             const it = pick(app, 'interview_time', 'next_interview_at');
-            if (it) countdowns.push({ label: '面试', ts: it });
-            else countdowns.push({ label: '面试时间未安排', ts: null });
+            countdowns.push(it
+                ? { label: '面试', ts: it, kind: 'interview' }
+                : { label: '面试时间未安排', ts: null });
         }
         if (status === 'offer') {
             const od = pick(app, 'offer_deadline');
-            if (od) countdowns.push({ label: 'Offer', ts: od });
+            if (od) countdowns.push({ label: 'Offer', ts: od, kind: 'offer' });
         }
 
         // 停滞标记：已投递超过 7 天未回复（与统计栏 / 跟进提醒「停滞投递」一致）
@@ -969,8 +1007,12 @@
 
         const cdHtml = countdowns.map(c => {
             if (!c.ts) return `<div class="card-countdown unset">${esc(c.label)}</div>`;
-            const cd = formatCountdown(c.ts);
-            const cls = cd.urgent ? 'card-countdown urgent' : 'card-countdown';
+            if (c.kind === 'offer') {
+                const cd = formatCountdown(c.ts);
+                return `<div class="${cd.urgent ? 'card-countdown urgent' : 'card-countdown'}">${esc(c.label)}: ${esc(cd.text)}</div>`;
+            }
+            const cd = formatStageCountdown(c);
+            const cls = cd.cls ? 'card-countdown ' + cd.cls : 'card-countdown';
             return `<div class="${cls}">${esc(c.label)}: ${esc(cd.text)}</div>`;
         }).join('');
 
@@ -1006,7 +1048,6 @@
         const priority = a.priority || 'medium';
         const sources = Array.from(new Set(state.applications.map(x => x.source).filter(Boolean))).sort();
 
-        const roundLabels = ['', '一面', '二面', '三面', 'HR面', '加面'];
         const interviewRound = pick(a, 'interview_round');
         const interviewType = pick(a, 'interview_type');
         const assessmentType = pick(a, 'assessment_type');
@@ -1093,7 +1134,7 @@
                                     <label>面试轮次</label>
                                     <select name="interview_round">
                                         <option value="">未选择</option>
-                                        ${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${interviewRound === n ? 'selected' : ''}>${roundLabels[n]}</option>`).join('')}
+                                        ${[1, 2, 3, 4, 5].map(n => `<option value="${n}" ${interviewRound === n ? 'selected' : ''}>${INTERVIEW_ROUND_LABELS[n]}</option>`).join('')}
                                     </select>
                                 </div>
                                 <div class="kb-field">

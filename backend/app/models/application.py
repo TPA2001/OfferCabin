@@ -2,7 +2,7 @@
 投递记录模型
 """
 
-from sqlalchemy import Column, String, DateTime, Text, Integer, JSON
+from sqlalchemy import Column, String, DateTime, Text, Integer, JSON, Boolean
 from sqlalchemy.sql import func
 import uuid
 
@@ -70,6 +70,9 @@ class Application(Base):
 
     # 优先级：high=心仪/必拿 / medium=普通 / low=备选
     priority = Column(String(10), default="medium", nullable=False)
+
+    # 阶段是否已完成（默认否）：用户在日程页勾选「已做完/已面完」，跨设备持久化
+    completed = Column(Boolean, default=False, nullable=False)
 
     # 时间节点
     applied_at = Column(DateTime(timezone=True), server_default=func.now())

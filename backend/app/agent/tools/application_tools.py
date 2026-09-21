@@ -46,20 +46,13 @@ PRIORITIES = {"high": "心仪", "medium": "普通", "low": "备选"}
 
 
 def _parse_dt(val: Optional[str]):
-    """ISO 字符串 → datetime，容错"""
-    if not val:
-        return None
-    try:
-        if isinstance(val, datetime):
-            return val
-        if val.endswith("Z"):
-            val = val[:-1] + "+00:00"
-        dt = datetime.fromisoformat(val)
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return dt
-    except Exception:
-        return None
+    """ISO 字符串 → datetime，容错
+
+    统一按北京时间解析：无时区输入视为北京时间(+8)，换算为 UTC naive 入库，
+    与 timeutil.iso_utc 的读出口径配对，避免二次换算偏移。
+    """
+    from app.core.timeutil import parse_dt_cn
+    return parse_dt_cn(val, as_utc_naive=True)
 
 
 def _append_history(app: Application, old: Optional[str], new: str, note: Optional[str] = None):

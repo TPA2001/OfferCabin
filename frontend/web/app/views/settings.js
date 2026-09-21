@@ -952,9 +952,9 @@
 
     function formatMcpExpiry(iso, ttlHours) {
         if (!iso) return '';
-        const d = new Date(iso);
-        if (isNaN(d.getTime())) return `有效 ${ttlHours} 小时`;
-        return `有效 ${ttlHours} 小时（约 ${d.toLocaleString()} 过期）`;
+        const b = global.OC_TIME.toBJDate(iso);
+        if (!b) return `有效 ${ttlHours} 小时`;
+        return `有效 ${ttlHours} 小时（约 ${global.OC_TIME.bjDateTime(iso)} 过期）`;
     }
 
     function mcpConfigText() {

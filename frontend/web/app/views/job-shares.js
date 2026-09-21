@@ -206,9 +206,9 @@
 
     function formatDate(iso) {
         if (!iso) return '';
-        const d = new Date(iso);
-        if (isNaN(d.getTime())) return '';
-        return `${d.getMonth() + 1}月${d.getDate()}日`;
+        const b = global.OC_TIME.toBJDate(iso);
+        if (!b) return '';
+        return (b.getUTCMonth() + 1) + '月' + b.getUTCDate() + '日';
     }
 
     /** 截止信息：返回 { label, days, cls } */
@@ -219,7 +219,9 @@
         if (days < 0) return { label: '已截止', days, cls: 'over' };
         if (days === 0) return { label: '今天截止', days, cls: 'urgent' };
         if (days <= 7) return { label: '剩 ' + days + ' 天', days, cls: 'urgent' };
-        return { label: '截止 ' + new Date(iso).toLocaleDateString('zh-CN'), days, cls: '' };
+        const b = global.OC_TIME.toBJDate(iso);
+        const lbl = b ? (b.getUTCMonth() + 1) + '月' + b.getUTCDate() + '日' : '';
+        return { label: '截止 ' + lbl, days, cls: '' };
     }
 
     function renderRow(j, idx) {
@@ -529,7 +531,7 @@
             category: cat.key,
             city: j.city || '',
             salary: j.salary || '',
-            deadline: j.deadline ? new Date(j.deadline).toISOString().slice(0, 10) : '',
+            deadline: j.deadline ? deadlineDateValue(j.deadline) : '',
             referral_code: j.referral_code || '',
             description: j.description || '',
         };
@@ -671,7 +673,15 @@
         if (diff < 3600) return Math.floor(diff / 60) + ' 分钟前';
         if (diff < 86400) return Math.floor(diff / 3600) + ' 小时前';
         if (diff < 86400 * 30) return Math.floor(diff / 86400) + ' 天前';
-        return new Date(iso).toLocaleDateString('zh-CN');
+        return global.OC_TIME.bjDateTime(iso);
+    }
+
+    /** 后端截止 ISO → date 输入框 value（YYYY-MM-DD，北京时间） */
+    function deadlineDateValue(iso) {
+        const b = global.OC_TIME.toBJDate(iso);
+        if (!b) return '';
+        const p = n => String(n).padStart(2, '0');
+        return b.getUTCFullYear() + '-' + p(b.getUTCMonth() + 1) + '-' + p(b.getUTCDate());
     }
 
     // ============ 挂载 / 清理 ============

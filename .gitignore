@@ -7,6 +7,7 @@ __pycache__/
 venv/
 env/
 ENV/
+.venv/
 
 # Database
 *.db
@@ -24,6 +25,9 @@ ENV/
 .idea/
 *.swp
 *.swo
+
+# TRAE 工具配置目录（技能、CLI 脚本、模板资源等，不入仓；参照 .workbuddy/ 惯例）
+.trae/
 
 # Logs
 *.log

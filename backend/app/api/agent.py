@@ -259,8 +259,8 @@ async def list_sessions(
             "title": s.title or "未命名会话",
             "message_count": len(messages),
             "preview": preview,
-            "created_at": s.created_at.isoformat() if s.created_at else None,
-            "updated_at": s.updated_at.isoformat() if s.updated_at else None,
+            "created_at": iso_utc(s.created_at),
+            "updated_at": iso_utc(s.updated_at),
         })
 
     return ok(data, message="获取会话列表成功")
