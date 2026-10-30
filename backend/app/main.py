@@ -64,10 +64,16 @@ auto_migrate(engine, Base.metadata)
 
 
 # Create FastAPI app
+# 生产环境默认关闭 API 文档（/docs、/redoc、/openapi.json），避免接口结构外泄；
+# 本地调试可用 ENABLE_API_DOCS=1 打开。
+_docs_enabled = os.getenv("ENABLE_API_DOCS", "").strip().lower() in ("1", "true", "yes")
 app = FastAPI(
     title="OfferCabin",
     description="Job Application Management System",
-    version="0.0.2"
+    version="0.0.2",
+    docs_url="/docs" if _docs_enabled else None,
+    redoc_url="/redoc" if _docs_enabled else None,
+    openapi_url="/openapi.json" if _docs_enabled else None,
 )
 
 # CORS middleware

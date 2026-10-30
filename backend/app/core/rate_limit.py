@@ -22,6 +22,7 @@ from threading import Lock
 from typing import Optional
 
 from fastapi import Depends, Request
+from app.core.net import client_ip
 from app.core.response import RateLimitError
 
 
@@ -66,14 +67,8 @@ def rate_limit(limit: int = 20, window: int = 60):
         window: 窗口大小（秒）
     """
     def _check(request: Request):
-        # 提取客户端 IP（优先 X-Forwarded-For，兼容反代）
-        forwarded = request.headers.get("X-Forwarded-For", "")
-        if forwarded:
-            client_ip = forwarded.split(",")[0].strip()
-        else:
-            client_ip = request.client.host if request.client else "unknown"
-
-        key = f"{client_ip}:{request.url.path}"
+        # 客户端 IP 统一走 net.client_ip（不采信可伪造的 XFF 首段）
+        key = f"{client_ip(request)}:{request.url.path}"
         allowed, remaining, reset = _counter.hit(key, limit, window)
 
         if not allowed:

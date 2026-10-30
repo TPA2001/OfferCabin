@@ -17,7 +17,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_admin
 from app.core.config_store import (
     get_masked_config,
     get_model_templates,
@@ -58,23 +58,23 @@ class LlmConfigUpdate(BaseModel):
 # ============ 端点 ============
 
 @router.get("/llm")
-async def get_llm_config(user_id: str = Depends(get_current_user)):
-    """获取 LLM 配置（脱敏）+ 常用模型模板"""
+async def get_llm_config(admin_id: str = Depends(get_current_admin)):
+    """获取 LLM 配置（脱敏）+ 常用模型模板（仅管理员）"""
     cfg = get_masked_config()
     cfg["templates"] = get_model_templates()
     return ok(data=cfg, message="LLM 配置（脱敏）")
 
 
 @router.get("/llm/templates")
-async def get_llm_templates(user_id: str = Depends(get_current_user)):
-    """获取常用模型模板列表（Base URL 一键填充用）"""
+async def get_llm_templates(admin_id: str = Depends(get_current_admin)):
+    """获取常用模型模板列表（Base URL 一键填充用，仅管理员）"""
     return ok(data=get_model_templates(), message="常用模型模板")
 
 
 @router.put("/llm")
 async def update_llm_config(
     body: LlmConfigUpdate,
-    user_id: str = Depends(get_current_user),
+    admin_id: str = Depends(get_current_admin),
 ):
     """更新 LLM 配置（增量合并，保存后立即生效）
 
@@ -108,7 +108,7 @@ async def update_llm_config(
         reload_llm_config()
 
         cfg = get_masked_config()
-        logger.info(f"用户 {user_id} 更新了 LLM 配置")
+        logger.info(f"管理员 {admin_id} 更新了 LLM 配置")
         return ok(data=cfg, message="LLM 配置已保存并即时生效")
     except ValueError as e:
         # base_url 校验失败等
@@ -119,8 +119,8 @@ async def update_llm_config(
 
 
 @router.post("/llm/test")
-async def test_llm_connectivity(user_id: str = Depends(get_current_user)):
-    """测试 LLM 连通性：发送一条极短消息，返回响应文本与耗时。
+async def test_llm_connectivity(admin_id: str = Depends(get_current_admin)):
+    """测试 LLM 连通性：发送一条极短消息，返回响应文本与耗时（仅管理员）。
 
     使用当前生效的 agent provider；若为 Mock 模式则返回标记。
     """

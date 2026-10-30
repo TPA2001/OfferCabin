@@ -1191,6 +1191,34 @@ body::before {
 
 .nav-spacer { flex: 1; }
 
+/* 侧边栏页脚：合规信息（备案号） */
+.nav-legal {
+    margin-top: 0.5rem;
+    padding: 0.75rem 0.3rem 0.2rem;
+    border-top: 1px solid var(--line);
+    text-align: center;
+}
+.nav-legal-links {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    font-size: 0.72rem;
+    margin-bottom: 0.3rem;
+}
+.nav-legal-links a { color: var(--ink-faint); text-decoration: none; }
+.nav-legal-links a:hover { color: var(--olive); text-decoration: underline; }
+.nav-legal-links span { color: var(--ink-ghost); }
+.nav-legal-beian {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    color: var(--ink-ghost);
+    text-decoration: none;
+    letter-spacing: 0.2px;
+}
+.nav-legal-beian:hover { color: var(--olive); }
+
 .app-main {
     grid-area: main;
     overflow: hidden;

@@ -6,6 +6,8 @@ MCP Streamable HTTP 传输（推荐远程传输，单端点，替代已废弃的
 - POST：客户端每条 JSON-RPC 消息一个 HTTP 请求；
     请求(带 id) → 返回 application/json（或 text/event-stream 流式）；通知/无需响应 → 202 Accepts
 - GET：客户端可选开启 SSE 流以接收服务器下行消息；本实现不支持服务器主动消息，返回 405
+- 鉴权：所有 POST 请求必须携带 `Authorization: Bearer <OfferCabin JWT>`；
+    缺失/为空/无效 → 401（不回退默认用户，避免匿名调用与写入）
 - 会话：initialize 响应头 MCP-Session-Id 分配会话；后续请求须带 MCP-Session-Id 头；
     无会话的非初始化请求 → 400；已终止会话 → 404；DELETE 终止会话
 - Origin 校验（防 DNS rebinding）：Origin 不在白名单 → 403
@@ -80,6 +82,16 @@ def _session_user_id(sid: str) -> Optional[str]:
     with _sessions_lock:
         rec = _sessions.get(sid)
         return rec["user_id"] if rec else None
+
+
+def _unauthorized(rpc_id: Any, message: str) -> JSONResponse:
+    """统一的 401 响应（带 WWW-Authenticate，便于客户端识别为鉴权失败）。"""
+    return JSONResponse(
+        {"jsonrpc": "2.0", "id": rpc_id,
+         "error": {"code": JsonRpcError.INVALID_REQUEST, "message": message}},
+        status_code=401,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 def build_app(
@@ -185,21 +197,21 @@ def build_app(
         is_initialize = method == "initialize"
         is_notification = rpc_id is None
 
-        # ---------- 会话与身份解析 ----------
-        # 若提供了 Authorization 头则必须有效；否则回退默认用户（保持匿名可用）
-        requested_user = None
+        # ---------- 身份解析（强制鉴权）----------
+        # 该端点对公网暴露，必须携带有效 Authorization: Bearer <JWT>；
+        # 缺失时若放行会回退到 adapters.DEFAULT_USER_ID（mcp-user），导致匿名可调用/可写。
+        resp_id = rpc_id if not is_notification else None
         auth_header = request.headers.get("authorization", "")
-        if auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-            try:
-                requested_user = _resolve_token_user(token)
-            except Exception as e:  # noqa: BLE001
-                # 已提供凭证但无效 → 拒绝，避免冒用他人身份
-                return JSONResponse(
-                    {"jsonrpc": "2.0", "id": rpc_id if not is_notification else None,
-                     "error": {"code": JsonRpcError.INVALID_REQUEST, "message": f"认证失败: {getattr(e, 'message', e)}"}},
-                    status_code=401,
-                )
+        if not auth_header.lower().startswith("bearer "):
+            return _unauthorized(resp_id, "缺少访问令牌：请在请求头携带 Authorization: Bearer <token>")
+        token = auth_header[7:].strip()
+        if not token:
+            return _unauthorized(resp_id, "访问令牌为空")
+        try:
+            requested_user = _resolve_token_user(token)
+        except Exception as e:  # noqa: BLE001
+            # 凭证无效/过期/停用 → 拒绝，避免冒用他人身份
+            return _unauthorized(resp_id, f"认证失败: {getattr(e, 'message', e)}")
 
         # 已有会话：根据请求/会话身份校验归属
         effective_user = requested_user

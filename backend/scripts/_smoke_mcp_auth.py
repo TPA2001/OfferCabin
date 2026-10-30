@@ -48,7 +48,7 @@ r, sid_a = init({"Authorization": f"Bearer {token_a}"})
 check("token A init 200+SID", r.status_code == 200 and bool(sid_a), f"{r.status_code}")
 
 # 2. 用 A 会话查 dashboard（返回 A 的 0 投递）
-r = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_a},
+r = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_a, "Authorization": f"Bearer {token_a}"},
     json={"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_dashboard_stats","arguments":{}}})
 txt = (r.json().get("result") or {}).get("content",[{}])[0].get("text","") if isinstance(r.json().get("result"),dict) else ""
 check("A session get_dashboard_stats 200", r.status_code==200 and "total" in json.dumps(r.json()).lower(), json.dumps(r.json())[:120])
@@ -67,21 +67,24 @@ r = client.post("/mcp", headers={**H, "Authorization": "Bearer not.a.real.token"
     json={"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"t","version":"1"}}})
 check("invalid token init rejected 401", r.status_code == 401, f"{r.status_code} {r.text[:120]}")
 
-# 6. 匿名(无token)仍可初始化（宽松模式）
+# 6. 匿名（无 token）初始化 -> 401（强制鉴权，不再回退默认用户）
 r, sid_anon = init({})
-check("anonymous init 200 (loose mode)", r.status_code == 200 and bool(sid_anon), f"{r.status_code}")
+check("anonymous init rejected 401", r.status_code == 401 and not sid_anon, f"{r.status_code}")
 
-# 7. 匿名会话调用不受身份冲突影响
-r = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_anon},
+# 7. 匿名调用工具 -> 401
+r = client.post("/mcp", headers=H,
     json={"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"get_dashboard_stats","arguments":{}}})
-check("anon session call ok", r.status_code == 200, f"{r.status_code}")
+check("anonymous tools/call rejected 401", r.status_code == 401, f"{r.status_code}")
 
-# 8. A 会话的 user_id 被正确注入（A 与 anon dashboard 不同用户，验证用户级隔离路径不报错）
-r_a = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_a},
-    json={"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"get_dashboard_stats","arguments":{}}})
-r_anon = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_anon},
-    json={"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"get_dashboard_stats","arguments":{}}})
-check("A vs anon isolated calls both 200", r_a.status_code==200 and r_anon.status_code==200, f"{r_a.status_code}/{r_anon.status_code}")
+# 8. 空 Bearer -> 401
+r = client.post("/mcp", headers={**H, "Authorization": "Bearer "},
+    json={"jsonrpc":"2.0","id":6,"method":"tools/list"})
+check("empty bearer rejected 401", r.status_code == 401, f"{r.status_code}")
+
+# 9. 仅带会话、不带 token 的后续请求 -> 401（每个请求都需鉴权）
+r = client.post("/mcp", headers={**H, "MCP-Session-Id": sid_a},
+    json={"jsonrpc":"2.0","id":7,"method":"tools/list"})
+check("session without token rejected 401", r.status_code == 401, f"{r.status_code}")
 
 fails = [n for n, ok in res if not ok]
 print("="*50); print(f"TOTAL {len(res)} FAIL {len(fails)}", "ALL PASS" if not fails else fails)

@@ -10,6 +10,12 @@
     const Theme = global.OfferCabinTheme;
     const esc = API.esc.bind(API);
 
+    // LLM 全局配置仅管理员可读写（后端 /settings/llm 亦强制 admin 校验）
+    function isAdmin() {
+        const u = API.currentUser();
+        return !!(u && (u.is_admin === true || u.role === 'admin'));
+    }
+
     // ============ 常量 ============
 
     const CSS_ID = 'settings-styles';
@@ -594,6 +600,7 @@
     // --- 系统健康（诊断区内部） ---
 
     function renderLlmSection() {
+        const admin = isAdmin();
         const h = state.health;
         const llm = getLlmInfo(h);
         const loading = state.loadingHealth || state.loadingLlmConfig;
@@ -621,9 +628,9 @@
             </div>`;
         }
 
-        // 可编辑配置表单（仅在配置加载完成后显示）
+        // 可编辑配置表单（仅管理员；非管理员不加载也不显示）
         let formHtml = '';
-        if (!state.loadingLlmConfig && cfg) {
+        if (admin && !state.loadingLlmConfig && cfg) {
             const agent = cfg.agent || {};
             const gen = cfg.gen || {};
             const agentMasked = agent.api_key_masked || '';
@@ -691,15 +698,24 @@
             </div>`;
         }
 
-        // 配置指引（未配置且无表单数据时显示）
-        const hint = (!loading && !llm.configured && !cfg) ? `
+        // 配置指引：管理员显示配置方法；普通用户仅提示由管理员统一管理
+        let hint = '';
+        if (!admin) {
+            hint = `
+        <div class="llm-config-hint">
+            <strong>模型配置由管理员统一管理。</strong><br>
+            该配置为全局生效项，如需调整 LLM 服务，请联系管理员。
+        </div>`;
+        } else if (!loading && !llm.configured && !cfg) {
+            hint = `
         <div class="llm-config-hint">
             <strong>配置方法：</strong><br>
             在下方表单填入密钥与模型，或在服务端设置环境变量：<br>
             <code>AGENT_API_KEY</code> / <code>AGENT_MODEL</code> / <code>AGENT_BASE_URL</code> — 编排模型<br>
             <code>GEN_API_KEY</code> / <code>GEN_MODEL</code> / <code>GEN_BASE_URL</code> — 生成模型（可选）<br>
             或使用 Mock 模式（无需配置密钥，仅返回模拟数据，适合开发调试）。
-        </div>` : '';
+        </div>`;
+        }
 
         return `
         <div class="settings-section">
@@ -711,6 +727,7 @@
             ${configRows}
             ${formHtml}
             ${hint}
+            ${admin ? `
             <div class="llm-test-area">
                 <div class="llm-test-actions">
                     <button class="btn btn-primary btn-sm" id="btn-test-llm" ${state.testing || loading ? 'disabled' : ''}>
@@ -721,7 +738,7 @@
                 <div class="llm-test-result ${state.testResult ? '' : 'empty'}" id="llm-test-result">
                     ${renderTestResult()}
                 </div>
-            </div>
+            </div>` : ''}
         </div>`;
     }
 
@@ -1518,8 +1535,13 @@
         }
         root.innerHTML = renderShell();
 
-        // 并行加载健康状态、数据统计与 LLM 配置
-        await Promise.all([loadHealth(), loadStats(), loadLlmConfig()]);
+        // 并行加载健康状态与数据统计；LLM 配置仅管理员加载（后端亦强制 admin）
+        if (isAdmin()) {
+            await Promise.all([loadHealth(), loadStats(), loadLlmConfig()]);
+        } else {
+            state.loadingLlmConfig = false;
+            await Promise.all([loadHealth(), loadStats()]);
+        }
     }
 
     function cleanup() {

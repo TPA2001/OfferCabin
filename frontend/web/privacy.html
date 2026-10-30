@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>隐私政策 — OfferCabin</title>
+    <meta name="description" content="OfferCabin 隐私政策：说明我们收集哪些信息、如何使用与保护、以及你享有的权利。">
+    <link rel="stylesheet" href="styles/main.css?v=11">
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('oc_theme') || 'paper';
+                var dark = { ink: 1, forest: 1, ocean: 1 };
+                document.documentElement.setAttribute('data-theme', t);
+                if (dark[t]) document.documentElement.classList.add('is-dark-pending');
+            } catch (e) {}
+        })();
+    </script>
+    <style>
+        .doc-shell { min-height: 100vh; display: flex; flex-direction: column; background: var(--paper); }
+        .doc-nav {
+            display: flex; justify-content: space-between; align-items: center;
+            padding: 1rem 2rem; border-bottom: 1px solid var(--line); background: var(--card);
+        }
+        .doc-nav .nav-brand { display: flex; align-items: center; gap: 0.7rem; text-decoration: none; }
+        .doc-nav .nav-brand-mark {
+            width: 34px; height: 34px; border-radius: 8px; display: grid; place-items: center;
+            background: var(--olive); color: #fff; font-family: var(--font-serif); font-weight: 900; font-size: 0.95rem;
+        }
+        .doc-nav .nav-brand-text h1 { font-family: var(--font-serif); font-size: 1rem; margin: 0; color: var(--ink); }
+        .doc-nav .nav-brand-text p { margin: 0; font-size: 0.72rem; color: var(--ink-faint); }
+        .doc-back { font-size: 0.85rem; color: var(--olive); text-decoration: none; font-weight: 500; }
+        .doc-back:hover { text-decoration: underline; }
+
+        .doc-main { flex: 1; width: 100%; max-width: 820px; margin: 0 auto; padding: 3rem 2rem 4rem; }
+        .doc-title { font-family: var(--font-serif); font-size: 2.1rem; font-weight: 900; color: var(--ink); margin: 0 0 0.6rem; letter-spacing: -0.5px; }
+        .doc-meta { font-family: var(--font-mono); font-size: 0.75rem; color: var(--ink-faint); letter-spacing: 0.3px; margin-bottom: 2rem; }
+        .doc-lead {
+            font-size: 0.95rem; color: var(--ink-soft); line-height: 1.8;
+            background: var(--olive-soft); border-left: 3px solid var(--olive);
+            padding: 0.9rem 1.1rem; border-radius: 0 8px 8px 0; margin-bottom: 2.2rem;
+        }
+        .doc-section { margin-bottom: 2rem; }
+        .doc-section h2 {
+            font-family: var(--font-serif); font-size: 1.15rem; font-weight: 700; color: var(--ink);
+            margin: 0 0 0.7rem; padding-bottom: 0.45rem; border-bottom: 1px solid var(--line);
+        }
+        .doc-section h3 { font-size: 0.95rem; font-weight: 600; color: var(--ink); margin: 1.1rem 0 0.4rem; }
+        .doc-section p, .doc-section li { font-size: 0.9rem; color: var(--ink-soft); line-height: 1.85; }
+        .doc-section ul { padding-left: 1.25rem; margin: 0.5rem 0; }
+        .doc-section li { margin-bottom: 0.3rem; }
+        .doc-section strong { color: var(--ink); font-weight: 600; }
+        .doc-table { width: 100%; border-collapse: collapse; margin: 0.7rem 0; font-size: 0.86rem; }
+        .doc-table th, .doc-table td { border: 1px solid var(--line); padding: 0.55rem 0.7rem; text-align: left; color: var(--ink-soft); vertical-align: top; }
+        .doc-table th { background: var(--paper-deep); color: var(--ink); font-weight: 600; }
+
+        .doc-footer {
+            border-top: 1px solid var(--line); background: var(--card);
+            padding: 1.4rem 2rem; text-align: center;
+        }
+        .doc-footer-links { display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.82rem; margin-bottom: 0.5rem; }
+        .doc-footer-links a { color: var(--ink-soft); text-decoration: none; }
+        .doc-footer-links a:hover { color: var(--olive); text-decoration: underline; }
+        .doc-footer-links span { color: var(--ink-ghost); }
+        .doc-beian { font-family: var(--font-mono); font-size: 0.75rem; color: var(--ink-faint); text-decoration: none; letter-spacing: 0.3px; }
+        .doc-beian:hover { color: var(--olive); }
+
+        @media (max-width: 640px) {
+            .doc-nav { padding: 0.9rem 1.1rem; }
+            .doc-main { padding: 2rem 1.1rem 3rem; }
+            .doc-title { font-size: 1.65rem; }
+        }
+    </style>
+</head>
+<body>
+    <div class="doc-shell">
+        <nav class="doc-nav">
+            <a class="nav-brand" href="login.html">
+                <div class="nav-brand-mark">OC</div>
+                <div class="nav-brand-text">
+                    <h1>OfferCabin</h1>
+                    <p>求职投递看板</p>
+                </div>
+            </a>
+            <a class="doc-back" href="login.html">← 返回首页</a>
+        </nav>
+
+        <main class="doc-main">
+            <h1 class="doc-title">隐私政策</h1>
+            <div class="doc-meta">生效日期：2026-09-29　|　最近更新：2026-09-29</div>
+
+            <p class="doc-lead">
+                OfferCabin（以下称"本服务"）是一个面向求职者的投递管理与求职辅助工具。我们深知求职数据属于敏感个人信息，
+                因此本政策会清楚说明：我们收集什么、为什么收集、如何保护，以及你可以如何管理自己的数据。
+                使用本服务即表示你已阅读并同意本政策。
+            </p>
+
+            <section class="doc-section">
+                <h2>一、我们收集哪些信息</h2>
+                <table class="doc-table">
+                    <tr>
+                        <th style="width:28%">信息类别</th>
+                        <th>具体内容</th>
+                    </tr>
+                    <tr>
+                        <td>账号信息</td>
+                        <td>用户名、邮箱地址、密码。密码以不可逆哈希方式存储，我们无法看到你的原始密码。</td>
+                    </tr>
+                    <tr>
+                        <td>求职数据</td>
+                        <td>你主动录入的投递记录（公司、岗位、状态、时间）、简历画像、面试复盘、日程安排、跟进备注等。</td>
+                    </tr>
+                    <tr>
+                        <td>社区内容</td>
+                        <td>你在社区广场、投递分享中发布的帖子、评论及互动记录。</td>
+                    </tr>
+                    <tr>
+                        <td>AI 交互内容</td>
+                        <td>你与 AI 求职助手对话时输入的文本，以及为完成该次生成所必需的上下文。</td>
+                    </tr>
+                    <tr>
+                        <td>本地技术信息</td>
+                        <td>浏览器本地存储（localStorage）中的登录令牌与主题偏好。我们不使用第三方广告追踪。</td>
+                    </tr>
+                </table>
+                <p>我们不收集与上述目的无关的信息，也不会收集你的通讯录、短信、相册或设备定位。</p>
+            </section>
+
+            <section class="doc-section">
+                <h2>二、我们如何使用这些信息</h2>
+                <ul>
+                    <li>提供核心功能：展示投递看板、生成跟进提醒、保存简历画像与面试复盘。</li>
+                    <li>账号安全：登录鉴权、密码找回、异常登录识别。</li>
+                    <li>AI 辅助：在你使用 AI 求职助手、简历解析、面试准备等功能时生成相应内容。</li>
+                    <li>服务改进：以汇总、去标识化的方式统计功能使用情况。</li>
+                </ul>
+                <p>我们<strong>不会</strong>将你的求职数据用于广告投放，也不会向招聘方出售或提供你的个人信息。</p>
+            </section>
+
+            <section class="doc-section">
+                <h2>三、信息如何存储与保护</h2>
+                <ul>
+                    <li><strong>存储位置</strong>：数据存储于中国境内的云服务器（阿里云华东2·上海节点）上的数据库中。</li>
+                    <li><strong>传输安全</strong>：全站通过 HTTPS（TLS 1.2/1.3）加密传输，并启用 HSTS 强制加密访问。</li>
+                    <li><strong>访问控制</strong>：账号之间数据相互隔离，仅你能访问自己的求职数据；管理后台设有独立鉴权。</li>
+                    <li><strong>保存期限</strong>：在你使用本服务期间持续保存；你注销账号后，我们将在合理期限内删除或匿名化你的个人信息。</li>
+                </ul>
+            </section>
+
+            <section class="doc-section">
+                <h2>四、第三方服务</h2>
+                <p>
+                    本服务的 AI 相关功能在启用第三方大模型服务时，会将<strong>完成该次生成所必需的输入文本</strong>传输给相应服务商，
+                    用于生成回复内容；未启用时不会发生任何外部传输。我们仅传输该次生成所需的最小内容，不包含你的账号密码。
+                </p>
+                <p>除此之外，本服务不向其他第三方共享、转让或公开披露你的个人信息，法律法规另有规定的除外。</p>
+            </section>
+
+            <section class="doc-section">
+                <h2>五、你的权利</h2>
+                <p>你对自己的个人信息享有以下权利，可在"设置"页面自行操作，或通过本政策末尾的联系方式向我们提出：</p>
+                <ul>
+                    <li><strong>查询与更正</strong>：随时查看并修改你的账号信息与求职数据。</li>
+                    <li><strong>删除</strong>：删除单条投递记录、简历画像、面试复盘或社区内容。</li>
+                    <li><strong>注销账号</strong>：申请注销并删除全部个人数据。</li>
+                    <li><strong>撤回同意</strong>：停止使用本服务即停止后续信息处理。</li>
+                </ul>
+            </section>
+
+            <section class="doc-section">
+                <h2>六、未成年人保护</h2>
+                <p>本服务主要面向在校生与求职者。若你未满 16 周岁，请在监护人陪同下阅读本政策并决定是否使用本服务。</p>
+            </section>
+
+            <section class="doc-section">
+                <h2>七、政策更新</h2>
+                <p>本政策如有重大变更，我们会在页面显著位置提示。继续使用本服务即视为接受更新后的政策。</p>
+            </section>
+
+            <section class="doc-section">
+                <h2>八、联系我们</h2>
+                <p>
+                    如你对本政策有任何疑问、意见或投诉，或需要行使上述权利，请联系：
+                    <strong>962973891@qq.com</strong>
+                </p>
+            </section>
+        </main>
+
+        <footer class="doc-footer">
+            <div class="doc-footer-links">
+                <a href="privacy.html">隐私政策</a>
+                <span>·</span>
+                <a href="terms.html">用户协议</a>
+            </div>
+            <a class="doc-beian" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">苏ICP备2026073473号</a>
+        </footer>
+    </div>
+</body>
+</html>

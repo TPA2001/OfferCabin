@@ -8,7 +8,7 @@
     <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
     <meta http-equiv="Pragma" content="no-cache">
     <meta http-equiv="Expires" content="0">
-    <link rel="stylesheet" href="styles/main.css?v=10">
+    <link rel="stylesheet" href="styles/main.css?v=11">
     <script>
         // 主题引导：在首次绘制前应用，避免 FOUC（与 index.html 保持一致）
         (function () {
@@ -124,6 +124,31 @@
         .lp-msg.info { color: var(--ink-faint); }
 
         .lp-hint { font-size: 0.76rem; color: var(--ink-faint); margin-top: 1rem; text-align: center; }
+
+        /* —— 注册同意条款 —— */
+        .lp-consent { margin: 0.2rem 0 0.6rem; }
+        .lp-consent label {
+            display: flex; align-items: flex-start; gap: 0.45rem;
+            font-size: 0.78rem; color: var(--ink-soft); line-height: 1.5; cursor: pointer;
+        }
+        .lp-consent input[type="checkbox"] { margin-top: 2px; flex-shrink: 0; accent-color: var(--olive); cursor: pointer; }
+        .lp-consent a { color: var(--olive); text-decoration: none; font-weight: 500; }
+        .lp-consent a:hover { text-decoration: underline; }
+
+        /* —— 页脚：合规信息（备案号等）—— */
+        .lp-footer {
+            border-top: 1px solid var(--line); background: var(--card);
+            padding: 1.2rem 2rem; text-align: center;
+        }
+        .lp-footer-links { display: flex; justify-content: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.8rem; margin-bottom: 0.45rem; }
+        .lp-footer-links a { color: var(--ink-soft); text-decoration: none; }
+        .lp-footer-links a:hover { color: var(--olive); text-decoration: underline; }
+        .lp-footer-links span { color: var(--ink-ghost); }
+        .lp-beian {
+            font-family: var(--font-mono); font-size: 0.74rem; color: var(--ink-faint);
+            text-decoration: none; letter-spacing: 0.3px;
+        }
+        .lp-beian:hover { color: var(--olive); }
 
         /* —— 入场动画 —— */
         @keyframes lpRise {
@@ -266,6 +291,15 @@
                             <label for="reg-invite">邀请码（选填）</label>
                             <input id="reg-invite" type="text" placeholder="如有邀请码请填写">
                         </div>
+                        <div class="lp-consent">
+                            <label for="reg-agree">
+                                <input type="checkbox" id="reg-agree">
+                                <span>我已阅读并同意
+                                    <a href="terms.html" target="_blank" rel="noopener">《用户协议》</a>与
+                                    <a href="privacy.html" target="_blank" rel="noopener">《隐私政策》</a>
+                                </span>
+                            </label>
+                        </div>
                         <button class="btn btn-primary" type="submit">注 册</button>
                         <div class="lp-msg" id="msg-register"></div>
                     </form>
@@ -292,6 +326,16 @@
                 </div>
             </section>
         </main>
+
+        <!-- 页脚：合规信息 -->
+        <footer class="lp-footer">
+            <div class="lp-footer-links">
+                <a href="privacy.html" target="_blank" rel="noopener">隐私政策</a>
+                <span>·</span>
+                <a href="terms.html" target="_blank" rel="noopener">用户协议</a>
+            </div>
+            <a class="lp-beian" href="https://beian.miit.gov.cn/" target="_blank" rel="noopener noreferrer">苏ICP备2026073473号</a>
+        </footer>
     </div>
 
     <script src="config.js?v=7"></script>
@@ -395,6 +439,7 @@
                 var password = $('reg-password').value;
                 var invite_code = $('reg-invite').value.trim() || undefined;
                 if (!username || !email || !password) return show('msg-register', '请填写完整信息', 'error');
+                if (!$('reg-agree').checked) return show('msg-register', '请先阅读并同意《用户协议》与《隐私政策》', 'error');
                 var btn = $('form-register').querySelector('button[type=submit]');
                 setBusy(btn, true);
                 try {

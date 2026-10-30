@@ -76,7 +76,9 @@ python scripts/mcp_server.py                          # stdio 传输（本地 MC
 python scripts/mcp_server.py --transport sse --port 8100   # HTTP+SSE（远程）
 ```
 
-环境变量 `MCP_USER_ID` 指定对外操作的用户（默认 `mcp-user`）。需要人工二次确认的敏感操作在 MCP 单向通道下无法确认，会以挂起 + `action_id` 返回。
+环境变量 `MCP_USER_ID` 指定对外操作的用户（默认 `mcp-user`，仅 stdio 传输生效）。需要人工二次确认的敏感操作在 MCP 单向通道下无法确认，会以挂起 + `action_id` 返回。
+
+> **HTTP 传输强制鉴权**：`--transport http` 暴露的 `/mcp` 端点要求每个请求都携带 `Authorization: Bearer <OfferCabin JWT>`，缺失/无效一律 401，不会回退到 `mcp-user`。令牌可在主站「设置 → MCP 远程接入」导出（含 URL 与 Authorization 的完整配置）。
 
 **Claude Desktop 接入示例**（`claude_desktop_config.json`）：
 

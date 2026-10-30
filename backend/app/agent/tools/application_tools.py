@@ -190,6 +190,10 @@ class UpdateApplicationTool(BaseTool):
                 "type": "string",
                 "description": "笔试截止时间，ISO 格式（仅 status=assessment）",
             },
+            "assessment_type": {
+                "type": "string",
+                "description": "笔试类型（仅 status=assessment）：在线笔试/行测/性格测试/AI测评 等",
+            },
             "offer_status": {
                 "type": "string",
                 "enum": list(OFFER_STATUSES.keys()),
@@ -225,6 +229,7 @@ class UpdateApplicationTool(BaseTool):
         interview_round: Optional[int] = None,
         next_interview_at: Optional[str] = None,
         assessment_deadline: Optional[str] = None,
+        assessment_type: Optional[str] = None,
         offer_status: Optional[str] = None,
         offer_salary: Optional[str] = None,
         offer_location: Optional[str] = None,
@@ -306,6 +311,9 @@ class UpdateApplicationTool(BaseTool):
         if assessment_deadline:
             app.assessment_deadline = _parse_dt(assessment_deadline)
             updated.append(f"笔试截止: {assessment_deadline}")
+        if assessment_type:
+            app.assessment_type = assessment_type
+            updated.append(f"笔试类型: {assessment_type}")
         if offer_status:
             app.offer_status = offer_status
             updated.append(f"offer状态: {OFFER_STATUSES[offer_status]}")
@@ -419,6 +427,7 @@ class QueryApplicationsTool(BaseTool):
                     "interview_round": a.interview_round,
                     "next_interview_at": iso_utc(a.next_interview_at),
                     "assessment_deadline": iso_utc(a.assessment_deadline),
+                    "assessment_type": a.assessment_type,
                     "offer_salary": a.offer_salary,
                     "offer_status": a.offer_status,
                     "applied_at": iso_utc(a.applied_at),

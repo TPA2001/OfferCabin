@@ -25,7 +25,7 @@ logger = logging.getLogger("offercabin.api.mcp")
 router = APIRouter(prefix="/api/v1/mcp", tags=["mcp"])
 
 # 兼容既有部署：优先环境变量，回退默认值，避免改动 config.py 破坏镜像基线
-_MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "http://8.159.128.153:8100/mcp")
+_MCP_PUBLIC_URL = os.getenv("MCP_PUBLIC_URL", "https://offercabin.me/mcp")
 try:
     _MCP_TOKEN_TTL_HOURS = int(os.getenv("MCP_TOKEN_TTL_HOURS", "720"))
 except ValueError:

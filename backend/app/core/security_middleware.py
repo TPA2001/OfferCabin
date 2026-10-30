@@ -15,6 +15,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import Response
 
 from app.core.config import settings
+from app.core.net import client_ip
 
 logger = logging.getLogger("offercabin.security")
 
@@ -54,13 +55,10 @@ class AdminIpGuardMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next):
         allow = settings.admin_allow_ip_list
         if allow:
-            client_ip = request.client.host if request.client else "unknown"
-            # 兼容反代：优先取 X-Forwarded-For 首段
-            forwarded = request.headers.get("x-forwarded-for", "")
-            if forwarded:
-                client_ip = forwarded.split(",")[0].strip()
-            if client_ip not in allow:
-                logger.warning(f"[管理后台] IP 被拒绝访问: {client_ip} path={request.url.path}")
+            # 客户端 IP 统一走 net.client_ip（不采信可伪造的 XFF 首段）
+            ip = client_ip(request)
+            if ip not in allow:
+                logger.warning(f"[管理后台] IP 被拒绝访问: {ip} path={request.url.path}")
                 return Response("Forbidden: IP not allowed", status_code=403)
         return await call_next(request)
 
