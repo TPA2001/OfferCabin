@@ -991,6 +991,7 @@
             row.querySelector('.ch-user-edit').addEventListener('click', (e) => e.stopPropagation() || beginEditUser(row, text));
         }
         scrollToBottom();
+        return row;
     }
 
     function beginEditUser(row, originalText) {
@@ -1174,7 +1175,7 @@
             const data = await API.get('/agent/sessions/' + encodeURIComponent(id));
             state.currentId = data.id;
             state.currentTitle = data.title || '未命名会话';
-            renderThreadFromHistory(data.messages || []);
+            renderThreadFromHistory(data);
             updateMainTitle();
             loadSessions();
             restoreDraft();
@@ -1199,84 +1200,127 @@
         if (el) el.textContent = state.currentTitle || '新的对话';
     }
 
-    function renderThreadFromHistory(messages) {
-        const thread = root.querySelector('.ch-thread-inner');
-        thread.innerHTML = '';
-        let lastToolHost = null;
-
-        messages.forEach(m => {
-            const role = m.role || 'assistant';
-            if (role === 'user') {
-                appendUser(m.content || '', false);   // 历史会话不再提供编辑重发，避免上下文不一致
-                lastToolHost = null;
-            } else if (role === 'assistant') {
-                const el = createAssistantBubbleNode();
-                const content = typeof m.content === 'string' ? m.content : '';
-                const textEl = el.querySelector('.ch-md-body');
-                textEl.dataset.buffer = content;
-                textEl.innerHTML = MD.render(content);
-                const proc = el.querySelector('.ch-process');
-                // 渲染已落库的工具调用（放进可折叠过程面板）
-                if ((m.tool_calls && m.tool_calls.length)) {
-                    proc.style.display = '';
-                    m.tool_calls.forEach(tc => {
-                        const meta = toolMeta(tc.name);
-                        const card = document.createElement('div');
-                        card.className = 'ch-tool';
-                        card.dataset.toolId = tc.id || '';
-                        card.innerHTML = `
-                            <span class="ch-tool-ico">${meta.icon}</span>
-                            <span class="ch-tool-name">${esc(meta.label)}</span>
-                            <span class="ch-tool-args">${esc(briefArgs(tc.arguments))}</span>
-                            <span class="ch-tool-state ok">✓</span>`;
-                        proc.querySelector('.ch-process-body').appendChild(card);
-                        bumpProcessCount(proc, 1);
-                    });
-                    proc.classList.add('collapsed');
-                    setProcessStatus(proc, 'done', '已完成');
-                }
-                if (!content && !(proc && proc.querySelector('.ch-tool'))) {
-                    el.querySelector('.ch-bubble').style.display = 'none';
-                }
-                lastToolHost = el;
-            } else if (role === 'tool') {
-                // tool 结果：更新最后一个工具卡为完成态
-                if (lastToolHost) {
-                    const cards = lastToolHost.querySelectorAll('.ch-tool');
-                    const card = cards[cards.length - 1];
-                    if (card) {
-                        const st = card.querySelector('.ch-tool-state');
-                        st.className = 'ch-tool-state ok'; st.textContent = '✓';
-                    }
-                }
+    // 构建已结算的工具过程折叠面板（历史渲染用；并行调用合并为一个面板）
+    function buildProcessPanel(calls) {
+        const proc = document.createElement('div');
+        proc.className = 'ch-process collapsed';
+        proc.innerHTML = `
+            <div class="ch-process-head">
+                <span class="ch-process-caret">▾</span>
+                <span class="ch-process-ico">⚙️</span>
+                <span class="ch-process-label">调用工具</span>
+                <span class="ch-process-count">${calls.length}</span>
+                <span class="ch-process-status done">已完成</span>
+            </div>
+            <div class="ch-process-body"></div>`;
+        const body = proc.querySelector('.ch-process-body');
+        calls.forEach(tc => {
+            const meta = toolMeta(tc.name);
+            const ok = tc.success !== false;
+            const card = document.createElement('div');
+            card.className = 'ch-tool';
+            card.dataset.toolId = tc.id || '';
+            card.innerHTML = `
+                <span class="ch-tool-caret">▸</span>
+                <span class="ch-tool-ico">${meta.icon}</span>
+                <span class="ch-tool-name">${esc(meta.label)}</span>
+                <span class="ch-tool-args">${esc(briefArgs(tc.arguments))}</span>
+                <span class="ch-tool-state ${ok ? 'ok' : 'err'}">${ok ? '✓' : '✗'}</span>`;
+            // 结果预览（后端时间线回填 result）
+            if (tc.result) {
+                card.classList.add('expandable');
+                const wrapEl = document.createElement('div');
+                wrapEl.className = 'ch-tool-result';
+                const pre = document.createElement('pre');
+                pre.textContent = tc.result;
+                wrapEl.appendChild(pre);
+                card.appendChild(wrapEl);
             }
+            card.addEventListener('click', (e) => {
+                if (!card.classList.contains('expandable')) return;
+                e.stopPropagation();
+                card.classList.toggle('expanded');
+            });
+            body.appendChild(card);
         });
-
-        scrollToBottom();
+        proc.querySelector('.ch-process-head').addEventListener('click', () => proc.classList.toggle('collapsed'));
+        return proc;
     }
 
-    function createAssistantBubbleNode() {
+    // 渲染一个 assistant 轮次：按 segments 顺序排布 text / tools，与直播态一致
+    function renderAssistantTurn(segments) {
         const el = document.createElement('div');
         el.className = 'ch-msg assistant';
         el.innerHTML = `
             <div class="ch-avatar">🧭</div>
             <div class="ch-bubble">
                 <div class="ch-msg-kicker"><span class="ch-msg-role">AI 求职教练 · <b>3 号</b></span></div>
-                <div class="ch-md-body" data-buffer=""></div>
-                <div class="ch-process" style="display:none;">
-                    <div class="ch-process-head">
-                        <span class="ch-process-caret">▾</span>
-                        <span class="ch-process-ico">⚙️</span>
-                        <span class="ch-process-label">调用工具</span>
-                        <span class="ch-process-count">0</span>
-                        <span class="ch-process-status done">已完成</span>
-                    </div>
-                    <div class="ch-process-body"></div>
-                </div>
             </div>`;
+        const bubble = el.querySelector('.ch-bubble');
+        let hasText = false;
+        (segments || []).forEach(seg => {
+            if (seg.type === 'text' && seg.content) {
+                const body = document.createElement('div');
+                body.className = 'ch-md-body';
+                body.dataset.buffer = seg.content;
+                body.innerHTML = MD.render(seg.content);
+                bubble.appendChild(body);
+                hasText = true;
+            } else if (seg.type === 'tools' && seg.calls && seg.calls.length) {
+                bubble.appendChild(buildProcessPanel(seg.calls));
+            }
+        });
+        appendActionBar(el);
         root.querySelector('.ch-thread-inner').appendChild(el);
-        bindProcessToggle(el);
         return el;
+    }
+
+    function renderThreadFromHistory(data) {
+        const thread = root.querySelector('.ch-thread-inner');
+        thread.innerHTML = '';
+        let lastUserRow = null;
+
+        const timeline = Array.isArray(data && data.timeline) ? data.timeline : null;
+
+        if (timeline) {
+            // 新渲染路径：按后端时间线（与直播态一致的轮次结构）
+            timeline.forEach(turn => {
+                if (turn.role === 'user') {
+                    lastUserRow = appendUser(turn.content || '', false);
+                } else if (turn.role === 'assistant') {
+                    renderAssistantTurn(turn.segments);
+                }
+            });
+        } else {
+            // 兜底：无 timeline 时退化为纯文本渲染（仅 user / 有正文的 assistant）
+            (data && data.messages || []).forEach(m => {
+                const role = m.role || 'assistant';
+                if (role === 'user') {
+                    lastUserRow = appendUser(m.content || '', false);
+                } else if (role === 'assistant') {
+                    const content = typeof m.content === 'string' ? m.content : '';
+                    if (!content) return;
+                    renderAssistantTurn([{ type: 'text', content: content }]);
+                }
+            });
+        }
+
+        // 最后一条用户消息可编辑重发（对齐主流工具）
+        if (lastUserRow && !state.thinking) {
+            const pill = lastUserRow.querySelector('.ch-msg-pill');
+            if (pill) {
+                const btn = document.createElement('button');
+                btn.className = 'ch-user-edit';
+                btn.title = '编辑并重新发送';
+                btn.setAttribute('aria-label', '编辑');
+                btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z"/></svg>';
+                btn.addEventListener('click', (e) => { e.stopPropagation(); beginEditUser(lastUserRow, pill.textContent); });
+                const area = lastUserRow.querySelector('.ch-user-edit-area');
+                if (area) area.appendChild(btn);
+            }
+        }
+
+        scrollToBottom();
     }
 
     async function deleteSession(id) {

@@ -258,6 +258,83 @@ async def confirm_action(
     )
 
 
+def _content_to_text(content) -> str:
+    """消息 content 兼容处理：字符串原样；多段结构拼接 text 段"""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "".join(
+            seg.get("text", "") for seg in content
+            if isinstance(seg, dict) and isinstance(seg.get("text"), str)
+        )
+    return ""
+
+
+def _build_timeline(messages: list) -> list:
+    """内部 LLM 消息数组 → 用户视角的时间线（与直播态渲染一致）。
+
+    输出项：
+      {"role": "user", "content": str}
+      {"role": "assistant", "segments": [
+          {"type": "text",  "content": str},
+          {"type": "tools", "calls": [{"id","name","arguments","success","result"}]},
+      ]}
+    规则：system/压缩摘要剔除；assistant 中间轮（空文本+工具调用）合并进同一轮次；
+    tool 结果按 tool_call_id 回填 success 与结果预览。
+    """
+    turns: list = []
+    cur: dict | None = None
+    calls_by_id: dict = {}
+
+    def flush() -> None:
+        nonlocal cur
+        if cur is None:
+            return
+        # 合并相邻的 tools 片段（并行工具调用渲染为一个面板）
+        merged: list = []
+        for seg in cur["segments"]:
+            if seg["type"] == "tools" and merged and merged[-1]["type"] == "tools":
+                merged[-1]["calls"].extend(seg["calls"])
+            else:
+                merged.append(seg)
+        if merged:
+            turns.append({"role": "assistant", "segments": merged})
+        cur = None
+
+    for m in messages:
+        role = m.get("role") if isinstance(m, dict) else None
+        if role == "system":
+            continue
+        if role == "user":
+            flush()
+            turns.append({"role": "user", "content": _content_to_text(m.get("content"))})
+        elif role == "assistant":
+            if cur is None:
+                cur = {"role": "assistant", "segments": []}
+            text = _content_to_text(m.get("content"))
+            if text:
+                cur["segments"].append({"type": "text", "content": text})
+            for tc in (m.get("tool_calls") or []):
+                call = {
+                    "id": tc.get("id") or "",
+                    "name": tc.get("name") or "unknown_tool",
+                    "arguments": tc.get("arguments") or {},
+                    "success": True,
+                    "result": None,
+                }
+                calls_by_id[call["id"]] = call
+                cur["segments"].append({"type": "tools", "calls": [call]})
+        elif role == "tool":
+            call = calls_by_id.get(m.get("tool_call_id") or "")
+            if not call:
+                continue
+            content = _content_to_text(m.get("content"))
+            call["success"] = not content.startswith("工具执行失败")
+            call["result"] = content[:600]
+    flush()
+    return turns
+
+
 @router.get("/sessions")
 async def list_sessions(
     user_id: str = Depends(get_current_user),
@@ -278,15 +355,13 @@ async def list_sessions(
             logger.warning(f"会话 {s.id} 消息解析失败: {e}")
             messages = []
 
-        # 取最后一条用户/助手消息的文本作为预览
+        # 取最后一条"用户可见"消息的文本作为预览（跳过 system/tool/空 assistant）
         preview = ""
         for msg in reversed(messages):
-            content = msg.get("content") or msg.get("text") or ""
-            if isinstance(content, list):
-                # 兼容多段 content 结构
-                content = "".join(
-                    seg.get("text", "") for seg in content if isinstance(seg, dict)
-                )
+            role = msg.get("role")
+            if role in ("system", "tool"):
+                continue
+            content = _content_to_text(msg.get("content"))
             if content:
                 preview = content[:60]
                 break
@@ -350,7 +425,8 @@ async def get_session(
     return ok({
         "id": str(sess.id),
         "title": sess.title,
-        "messages": messages,
+        "messages": messages,      # 原始内部消息（MCP/调试兼容）
+        "timeline": _build_timeline(messages),   # 用户视角时间线（前端渲染用）
         "created_at": iso_utc(sess.created_at),
         "updated_at": iso_utc(sess.updated_at),
     }, message="获取会话详情成功")
