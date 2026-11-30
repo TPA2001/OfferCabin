@@ -91,8 +91,12 @@ def _friendly_llm_error(e: Exception) -> str:
     return "对话生成失败：请稍后重试，或检查 LLM 配置。"
 
 
-async def _agent_stream(agent, user_id: str, session_id: str, user_input: str):
-    """包装 Agent 流：挂载 Tracer + 运营分析 Agent 调用采集"""
+def _agent_stream(agent, user_id: str, session_id: str, user_input: str):
+    """组装 Agent 事件流：挂载 Tracer + 运营分析采集。
+
+    注意：纯同步组合函数，返回 async generator；调用方直接 `async for` 消费。
+    （此前误标为 async def，导致 `async for` 消费 coroutine 报 TypeError）
+    """
     return _capture_agent_calls(
         trace_agent_generator(
             agent.run_stream(user_input),
