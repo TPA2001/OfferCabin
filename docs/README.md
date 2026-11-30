@@ -42,6 +42,7 @@ docs/
 
 | 文档 | 内容 |
 |---|---|
+| [product/商业化升级路线图.md](product/商业化升级路线图.md) | **商业化总纲**：盈利模式、技术改造 P0-P2、合规清单、里程碑 |
 | [product/COMMUNITY_DESIGN.md](product/COMMUNITY_DESIGN.md) | 社区广场功能设计 |
 | [product/prd-ops-analytics/](product/prd-ops-analytics/) | 运营分析 PRD（埋点、周指标） |
 

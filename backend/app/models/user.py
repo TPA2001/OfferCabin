@@ -45,5 +45,13 @@ class User(Base):
     # server_default 确保既有行在 auto_migrate ADD COLUMN 时回填 "user"
     role = Column(String(20), nullable=False, default="user", server_default="user")
 
+    # ===== 订阅/商业化字段 =====
+    # 订阅档位：free / pro（到期或未开通均按 free 处理，判定逻辑见 core/subscription.py）
+    plan = Column(String(20), nullable=False, default="free", server_default="free")
+    # Pro 到期时间（None 表示未通过订阅开通过；pro 判定要求该时间晚于当前）
+    plan_expires_at = Column(DateTime(timezone=True), nullable=True)
+    # AI 积分余额（超出免费额度时按次扣减，1 积分=1 次 Agent 对话，5 积分=1 次简历解析）
+    ai_credits = Column(Integer, nullable=False, default=0, server_default="0")
+
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

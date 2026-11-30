@@ -54,6 +54,11 @@ from app.models.community import (                # noqa: F401
     ContentReport,
 )
 from app.models.analytics import UserEvent, WeeklyMetric  # noqa: F401 (运营分析双表)
+from app.models.subscription import (            # noqa: F401 (订阅与计费)
+    RedemptionCode,
+    RedemptionUse,
+    UserUsageDaily,
+)
 Base.metadata.create_all(bind=engine)
 logger.info("Database tables created")
 

@@ -903,10 +903,97 @@
     }
 
     // ============ Tab 注册表 ============
+    // ============ Tab: 兑换码（商业化） ============
+    async function tabCodes(mount) {
+        const view = makeView('兑换码');
+        const toolbar = document.createElement('div');
+        toolbar.className = 'admin-toolbar';
+        toolbar.innerHTML = `
+            <select id="c-kind">
+                <option value="pro_days">Pro 天数卡</option>
+                <option value="credits">AI 积分包</option>
+            </select>
+            <input type="number" id="c-value" min="1" value="90" title="Pro 天数 或 积分数" style="width:90px">
+            <input type="number" id="c-count" min="1" max="500" value="10" title="生成数量" style="width:80px">
+            <input type="number" id="c-maxuses" min="1" title="每码可兑换次数" style="width:90px" value="1">
+            <input type="text" id="c-note" placeholder="备注（发放渠道）" style="width:160px">
+            <button class="btn" id="c-gen">生成</button>
+            <span id="c-gen-result" style="font-size:.74rem;color:var(--ink-soft)"></span>
+        `;
+        view.appendChild(toolbar);
+        const resultBox = document.createElement('div');
+        resultBox.style.cssText = 'display:none;background:var(--paper-deep);border:1px solid var(--line-soft);border-radius:8px;padding:.6rem .8rem;margin:.5rem 0;font-family:var(--font-mono);font-size:.78rem;white-space:pre-wrap;word-break:break-all;max-height:200px;overflow:auto';
+        view.appendChild(resultBox);
+        const tableWrap = document.createElement('div');
+        view.appendChild(tableWrap);
+        mount.appendChild(view);
+
+        $('c-kind').onchange = () => {
+            $('c-value').value = $('c-kind').value === 'pro_days' ? 90 : 100;
+        };
+        $('c-gen').onclick = async () => {
+            const kind = $('c-kind').value;
+            const payload = {
+                kind,
+                value: parseInt($('c-value').value, 10) || 0,
+                count: parseInt($('c-count').value, 10) || 1,
+                max_uses: parseInt($('c-maxuses').value, 10) || 1,
+                note: $('c-note').value.trim(),
+            };
+            try {
+                const r = await API.generateCodes(payload);
+                resultBox.style.display = 'block';
+                resultBox.textContent = '已生成 ' + r.count + ' 个（点击选中单个复制）：\n' + r.codes.join('\n');
+                API.toast('生成成功', 'success');
+                loadCodes(tableWrap);
+            } catch (e) {
+                API.toast(e.message || '生成失败', 'error');
+            }
+        };
+
+        await loadCodes(tableWrap);
+    }
+
+    async function loadCodes(wrap) {
+        try {
+            const data = await withLoading(wrap, API.listCodes({ limit: 100 }));
+            const rows = data || [];
+            if (!rows.length) { wrap.innerHTML = ''; wrap.appendChild(makeEmpty('尚无兑换码，用上方表单生成')); return; }
+            const tbl = document.createElement('table');
+            tbl.className = 'data-table';
+            tbl.innerHTML = `<thead><tr>
+                <th>兑换码</th><th>类型</th><th>面值</th><th>使用</th><th>备注</th><th>过期时间</th><th>创建时间</th>
+            </tr></thead><tbody></tbody>`;
+            const tb = qs('tbody', tbl);
+            rows.forEach(c => {
+                const tr = document.createElement('tr');
+                const kindLabel = c.kind === 'pro_days' ? badge('Pro 天数卡') : badge('积分包');
+                tr.innerHTML = `<td class="mono" style="cursor:pointer" title="点击复制">${esc(c.code)}</td>
+                    <td>${kindLabel}</td>
+                    <td>${esc(c.value)}</td>
+                    <td>${c.used_count}/${c.max_uses}</td>
+                    <td>${esc(c.note || '')}</td>
+                    <td class="mono">${esc(c.expires_at || '永久')}</td>
+                    <td class="mono">${esc((c.created_at || '').slice(0, 10))}</td>`;
+                tr.querySelector('td').onclick = () => {
+                    navigator.clipboard && navigator.clipboard.writeText(c.code);
+                    API.toast('已复制 ' + c.code, 'success', 1500);
+                };
+                tb.appendChild(tr);
+            });
+            wrap.innerHTML = '';
+            wrap.appendChild(tbl);
+        } catch (e) {
+            wrap.innerHTML = '';
+            wrap.appendChild(makeEmpty(e.message || '加载失败'));
+        }
+    }
+
     const TABS = {
         dashboard: tabDashboard,
         ops: tabOps,
         users: tabUsers,
+        codes: tabCodes,
         reports: tabReports,
         posts: tabPosts,
         jobshares: tabJobShares,

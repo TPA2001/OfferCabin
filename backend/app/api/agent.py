@@ -29,6 +29,7 @@ from app.agent.runtime.events import (
     DoneEvent, ConfirmRequiredEvent, ErrorEvent,
 )
 from app.models.application import AgentSession
+from app.models.user import User
 from app.core.log_utils import sanitize_for_log
 from app.core.tracing import trace_agent_generator
 
@@ -119,6 +120,17 @@ async def _capture_agent_calls(agen, user_id: str):
                 completion_tokens=event.usage.completion_tokens,
                 latency_ms=int((_time.monotonic() - start) * 1000),
             )
+            # 商业化：累计到用户每日 token 用量表（独立 session，best-effort）
+            try:
+                from app.core.database import SessionLocal as _SL
+                from app.core.subscription import add_token_usage as _atu
+                _db = _SL()
+                try:
+                    _atu(_db, user_id, event.usage.prompt_tokens, event.usage.completion_tokens)
+                finally:
+                    _db.close()
+            except Exception:
+                pass
         yield event
 
 
@@ -147,6 +159,17 @@ async def agent_chat(
     """
     logger.info(f"用户 {user_id} 发起对话，消息长度={len(req.message)}，session_id={req.session_id or 'new'}")
     logger.debug(f"对话内容预览: {sanitize_for_log(req.message[:80])}")
+
+    # 配额检查与用量扣减（独立短 session，提交后立即关闭；拒绝时返回统一信封 40310）
+    from app.core.subscription import check_and_consume
+    quota_db = SessionLocal()
+    try:
+        quota_user = quota_db.get(User, user_id)
+        quota = check_and_consume(quota_db, quota_user, "agent_message")
+        quota_db.commit()
+    finally:
+        quota_db.close()
+    logger.info(f"配额通过: {quota}")
 
     async def event_stream():
         # 为本次 agent 运行创建独立 session，流结束后立即关闭
@@ -191,6 +214,16 @@ async def confirm_action(
     用户在前端点击"确认/取消"后调用此接口，agent 会恢复运行
     """
     logger.info(f"用户 {user_id} 确认操作 action_id={req.action_id} approved={req.approved}")
+
+    # 恢复执行同样产生 LLM 调用，扣减一次对话配额
+    from app.core.subscription import check_and_consume
+    quota_db = SessionLocal()
+    try:
+        quota_user = quota_db.get(User, user_id)
+        check_and_consume(quota_db, quota_user, "agent_message")
+        quota_db.commit()
+    finally:
+        quota_db.close()
 
     async def event_stream():
         db = SessionLocal()

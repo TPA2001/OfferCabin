@@ -50,6 +50,10 @@
         mcpExport: null,
         mcpLoading: false,
         mcpMsg: '',
+        // 订阅/套餐
+        plan: null,
+        loadingPlan: true,
+        redeeming: false,
     };
 
     let root = null;
@@ -524,6 +528,7 @@
 
     function renderContent() {
         return `
+        ${renderPlanSection()}
         ${renderLlmSection()}
         ${renderAppearanceSection()}
         ${renderSupportSection()}
@@ -595,6 +600,97 @@
                 <button class="opt-chip ${density === 'compact' ? 'active' : ''}" data-density="compact">紧凑</button>
             </div>
         </div>`;
+    }
+
+    // --- 我的套餐（订阅/用量/兑换） ---
+
+    function renderPlanSection() {
+        const p = state.plan;
+        const loading = state.loadingPlan;
+
+        let body;
+        if (loading || !p) {
+            body = '<div class="settings-loading"><div class="skeleton-line" style="width:50%"></div><div class="skeleton-line" style="width:35%"></div></div>';
+        } else {
+            const isPro = p.plan === 'pro';
+            const expiry = isPro && p.plan_expires_at
+                ? `<div class="health-row"><span class="health-label">有效期至</span><span class="health-value">${esc(String(p.plan_expires_at).slice(0, 10))}</span></div>`
+                : '';
+            const u = p.usage_today || {};
+            const lim = p.limits || {};
+            const usageRows = `
+            <div class="health-row">
+                <span class="health-label">今日 AI 对话</span>
+                <span class="health-value">${u.agent_messages ?? 0} / ${lim.agent_daily ?? '-'} 次</span>
+            </div>
+            <div class="health-row">
+                <span class="health-label">今日简历解析</span>
+                <span class="health-value">${u.resume_parses ?? 0} / ${lim.resume_daily ?? '-'} 次</span>
+            </div>
+            <div class="health-row">
+                <span class="health-label">AI 积分余额</span>
+                <span class="health-value">${p.ai_credits ?? 0} 分 <span style="font-size:.75rem;color:var(--ink-faint)">（超限后自动按次扣减）</span></span>
+            </div>`;
+
+            body = `
+            ${expiry}
+            ${usageRows}
+            <div class="plan-redeem-row" style="display:flex;gap:.5rem;margin-top:.8rem;flex-wrap:wrap">
+                <input type="text" id="plan-redeem-code" placeholder="输入兑换码，如 OC-XXXX-XXXX-XXXX"
+                    style="flex:1;min-width:200px;padding:.5rem .7rem;border:1px solid var(--line);border-radius:8px;font-family:var(--font-mono,monospace)">
+                <button class="opt-chip active" id="btn-redeem" ${state.redeeming ? 'disabled' : ''}>${state.redeeming ? '兑换中…' : '兑换'}</button>
+            </div>
+            <div style="font-size:.75rem;color:var(--ink-faint);margin-top:.4rem">
+                Pro 会员：更高 AI 用量限额 · 兑换码可通过管理员或活动获取
+            </div>`;
+        }
+
+        const planTag = (loading || !p) ? '' : (p.plan === 'pro'
+            ? '<span class="title-tag" style="background:var(--accent-soft,#eef4ff);color:var(--accent,#2f6fdd)">Pro 会员</span>'
+            : '<span class="title-tag">免费版</span>');
+
+        return `
+        <div class="settings-section">
+            <div class="section-title">
+                <span class="title-icon">💎</span>
+                <span>我的套餐</span>
+                ${planTag}
+            </div>
+            ${body}
+        </div>`;
+    }
+
+    async function loadPlan() {
+        state.loadingPlan = true;
+        rerender();
+        try {
+            state.plan = await API.get('/settings/plan');
+        } catch (e) {
+            // 旧版后端无此端点时静默降级
+            state.plan = null;
+        } finally {
+            state.loadingPlan = false;
+            rerender();
+        }
+    }
+
+    async function redeemCode() {
+        const input = root.querySelector('#plan-redeem-code');
+        const btn = root.querySelector('#btn-redeem');
+        const code = (input && input.value || '').trim();
+        if (!code) { API.toast('请输入兑换码', 'error'); return; }
+        if (btn) { btn.disabled = true; btn.textContent = '兑换中…'; }
+        try {
+            const r = await API.post('/settings/redeem', { code });
+            API.toast('兑换成功：' + (r.effect || '权益已生效'), 'success');
+            if (input) input.value = '';
+            await loadPlan();
+        } catch (e) {
+            API.toast(e.message || '兑换失败', 'error');
+        } finally {
+            state.redeeming = false;
+            if (btn) { btn.disabled = false; btn.textContent = '兑换'; }
+        }
     }
 
     // --- 系统健康（诊断区内部） ---
@@ -1403,6 +1499,14 @@
         const refreshHealth = root.querySelector('#btn-refresh-health');
         if (refreshHealth) refreshHealth.addEventListener('click', loadHealth);
 
+        // 兑换码
+        const redeemBtn = root.querySelector('#btn-redeem');
+        if (redeemBtn) redeemBtn.addEventListener('click', redeemCode);
+        const redeemInput = root.querySelector('#plan-redeem-code');
+        if (redeemInput) redeemInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') redeemCode();
+        });
+
         const testBtn = root.querySelector('#btn-test-llm');
         if (testBtn) testBtn.addEventListener('click', testLlm);
 
@@ -1537,10 +1641,10 @@
 
         // 并行加载健康状态与数据统计；LLM 配置仅管理员加载（后端亦强制 admin）
         if (isAdmin()) {
-            await Promise.all([loadHealth(), loadStats(), loadLlmConfig()]);
+            await Promise.all([loadHealth(), loadStats(), loadLlmConfig(), loadPlan()]);
         } else {
             state.loadingLlmConfig = false;
-            await Promise.all([loadHealth(), loadStats()]);
+            await Promise.all([loadHealth(), loadStats(), loadPlan()]);
         }
     }
 

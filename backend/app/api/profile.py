@@ -868,6 +868,18 @@ async def import_pdf_resume(
     if len(pdf_bytes) > 20 * 1024 * 1024:
         raise BadRequestError("PDF 文件过大（最大 20MB）")
 
+    # 商业化：简历解析计入每日配额（Free 1 次/日，超出扣积分）
+    from app.core.database import SessionLocal as _quota_sl
+    from app.core.subscription import check_and_consume as _quota_check
+    from app.models.user import User as _User
+    quota_db = _quota_sl()
+    try:
+        quota_user = quota_db.get(_User, user_id)
+        _quota_check(quota_db, quota_user, "resume_parse")
+        quota_db.commit()
+    finally:
+        quota_db.close()
+
     profile, text, source = await parse_resume(pdf_bytes)
     source_label = {"llm": "LLM", "rules": "规则", "empty": "空", "error": "失败"}.get(source, source)
     return ok(

@@ -843,6 +843,15 @@
         } catch (e) {
             if (e.name === 'AbortError') {
                 addError('已停止生成。');
+            } else if (e.code === 40310) {
+                // AI 用量配额不足：给出升级引导（错误文案由后端统一生成，detail 携带套餐/积分信息）
+                const d = e.detail || {};
+                const credits = typeof d.ai_credits === 'number' ? d.ai_credits : null;
+                addError(
+                    e.message +
+                    (credits !== null ? `（当前积分余额 ${credits}）` : '') +
+                    ' 可到「设置 → 我的套餐」兑换 Pro 或积分包。'
+                );
             } else {
                 addError(e.message || '网络异常，请检查连接。');
             }

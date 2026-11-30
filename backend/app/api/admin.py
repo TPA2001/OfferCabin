@@ -459,6 +459,80 @@ def _report_info(report: ContentReport, db: Session) -> dict:
     }
 
 
+# ============ 兑换码管理（商业化） ============
+
+class CodeGenerateRequest(BaseModel):
+    kind: str  # pro_days / credits
+    value: int
+    count: int = 1
+    max_uses: int = 1
+    expires_days: int = 0  # 0 = 永不过期
+    note: str = ""
+
+
+@router.post("/codes")
+async def generate_codes_endpoint(
+    req: CodeGenerateRequest,
+    admin_id: str = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    """批量生成兑换码（Pro 天数卡 / AI 积分包），返回码列表"""
+    from app.core.subscription import generate_codes, KIND_PRO_DAYS, KIND_CREDITS
+
+    if req.kind not in (KIND_PRO_DAYS, KIND_CREDITS):
+        raise APIError(40000, "kind 须为 pro_days 或 credits")
+    try:
+        codes = generate_codes(
+            db,
+            admin_id=admin_id,
+            kind=req.kind,
+            value=req.value,
+            count=req.count,
+            max_uses=req.max_uses,
+            expires_days=req.expires_days,
+            note=req.note,
+        )
+    except ValueError as e:
+        raise APIError(40000, str(e))
+    admin = db.get(User, admin_id)
+    _audit(db, admin, "codes.generate", "redemption_code", None,
+           detail=f"kind={req.kind} value={req.value} count={req.count}")
+    db.commit()
+    return ok({"codes": codes, "count": len(codes)}, message=f"已生成 {len(codes)} 个兑换码")
+
+
+@router.get("/codes")
+async def list_codes(
+    admin_id: str = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+    limit: int = Query(100, ge=1, le=500),
+):
+    """列出兑换码（按创建时间倒序）"""
+    from app.models.subscription import RedemptionCode
+
+    rows = (
+        db.query(RedemptionCode)
+        .order_by(RedemptionCode.created_at.desc().nullslast())
+        .limit(limit)
+        .all()
+    )
+    data = [
+        {
+            "id": c.id,
+            "code": c.code,
+            "kind": c.kind,
+            "value": c.value,
+            "max_uses": c.max_uses,
+            "used_count": c.used_count,
+            "note": c.note,
+            "expires_at": iso_utc(c.expires_at),
+            "created_at": iso_utc(c.created_at),
+        }
+        for c in rows
+    ]
+    return ok(data, message="获取兑换码列表成功", extra={"total": len(data)})
+
+
 @router.get("/reports")
 async def list_reports(
     admin_id: str = Depends(get_current_admin),

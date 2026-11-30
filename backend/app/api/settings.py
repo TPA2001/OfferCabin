@@ -17,13 +17,14 @@ from typing import Optional
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
-from app.core.auth import get_current_admin
+from app.core.auth import get_current_admin, get_current_user
 from app.core.config_store import (
     get_masked_config,
     get_model_templates,
     update_provider_config,
     validate_base_url,
 )
+from app.core.database import get_db
 from app.core.response import ok, BadRequestError
 
 logger = logging.getLogger("offercabin.api.settings")
@@ -56,6 +57,45 @@ class LlmConfigUpdate(BaseModel):
 
 
 # ============ 端点 ============
+
+# ---- 订阅/套餐（用户侧） ----
+
+class RedeemRequest(BaseModel):
+    code: str = Field(min_length=1, max_length=32, description="兑换码")
+
+
+@router.get("/plan")
+async def get_my_plan(
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """当前用户订阅信息 + 当日 AI 用量（供设置页与升级引导展示）"""
+    from app.core.subscription import usage_summary
+    from app.models.user import User
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise BadRequestError("用户不存在")
+    return ok(usage_summary(db, user), message="获取套餐信息成功")
+
+
+@router.post("/redeem")
+async def redeem_code_endpoint(
+    req: RedeemRequest,
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    """兑换码核销：Pro 天数卡 / AI 积分包"""
+    from app.core.subscription import redeem_code
+    from app.models.user import User
+
+    user = db.get(User, user_id)
+    if user is None:
+        raise BadRequestError("用户不存在")
+    result = redeem_code(db, user, req.code)
+    db.commit()
+    return ok(result, message=f"兑换成功：{result['effect']}")
+
 
 @router.get("/llm")
 async def get_llm_config(admin_id: str = Depends(get_current_admin)):

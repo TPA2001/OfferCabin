@@ -119,6 +119,12 @@
         demoteUser(id) { return request('POST', '/users/' + encodeURIComponent(id) + '/demote'); },
         revokeSessions(id) { return request('POST', '/users/' + encodeURIComponent(id) + '/revoke-sessions'); },
 
+        generateCodes(payload) { return request('POST', '/codes', payload); },
+        listCodes(params) {
+            const qs = new URLSearchParams(params || {}).toString();
+            return request('GET', '/codes' + (qs ? '?' + qs : ''));
+        },
+
         listReports(params) {
             const qs = new URLSearchParams(params || {}).toString();
             return request('GET', '/reports' + (qs ? '?' + qs : ''));
