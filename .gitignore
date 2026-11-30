@@ -110,3 +110,5 @@ docs/收款码/
 
 # 运维脚本与账号凭证（含密码/Token 的 account.json，严禁提交）
 backend/ops_shares/
+# 个人求职材料（简历、投递记录等，隐私不入仓）
+personal/

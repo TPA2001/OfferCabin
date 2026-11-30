@@ -135,9 +135,22 @@ OfferCabin/
 │   ├── scripts/mcp_server.py# MCP Server 入口（stdio / SSE / --list-tools）
 │   └── tests/               # 152 个测试（含账号体系全流程）
 ├── frontend/web/            # 前端单页应用（原生 HTML/CSS/JS，由后端托管）
+├── docs/                    # 文档中心（产品/技术/部署/市场/指南，见 docs/README.md）
 ├── Dockerfile               # 网页服务镜像（无 Playwright）
 └── docker-compose.yml       # 一键部署
 ```
+
+## 📚 文档导航
+
+按角色/场景索引入口，完整目录见 [docs/README.md](docs/README.md)：
+
+| 场景 | 入口 |
+|---|---|
+| 部署上线 / 服务器运维 | [docs/deploy/部署文档.md](docs/deploy/部署文档.md) |
+| 了解架构 / 二次开发 | [docs/tech/PROJECT_STRUCTURE.md](docs/tech/PROJECT_STRUCTURE.md) · [docs/tech/AGENT_ARCHITECTURE.md](docs/tech/AGENT_ARCHITECTURE.md) |
+| 产品功能设计 | [docs/product/](docs/product/) |
+| 最终用户上手 | [docs/guide/使用教程.md](docs/guide/使用教程.md) |
+| 推广与增长 | [docs/marketing/](docs/marketing/) |
 
 ---
 
