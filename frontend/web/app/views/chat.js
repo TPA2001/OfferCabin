@@ -32,6 +32,9 @@
         pinnedBottom: true,     // 是否锁定在底部（用户上翻则解除）
         railCollapsed: false,   // 桌面端会话栏是否折叠
         llmStatus: null,        // LLM 配置状态（来自 /api/v1/settings/llm）
+        startedAt: null,        // 本轮生成开始时间（耗时统计）
+        lastUsage: null,        // 本轮 done 事件的 token 用量
+        aborted: false,         // 本轮是否被手动停止
     };
 
     let root = null;
@@ -227,6 +230,30 @@
 .ch-msg .md-table td { padding: 0.4rem 0.6rem; border: 1px solid var(--line); color: var(--ink-soft); }
 .ch-msg .md-hr { border: none; border-top: 1px dashed var(--line); margin: 0.7rem 0; }
 .ch-msg strong { color: var(--ink); font-weight: 700; }
+/* 链接 / 引用块 / 任务清单 */
+.ch-msg .md-link { color: var(--olive-dark); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--olive) 45%, transparent); text-underline-offset: 2px; word-break: break-all; transition: color 0.14s var(--ease); }
+.ch-msg .md-link:hover { color: var(--olive); }
+.ch-msg .md-quote { margin: 0.5rem 0; padding: 0.35rem 0.85rem; border-left: 3px solid var(--olive); background: var(--paper-deep); border-radius: 0 8px 8px 0; }
+.ch-msg .md-quote .md-p { color: var(--ink-soft); font-size: 0.85rem; margin: 0.2rem 0; }
+.ch-msg li.md-task { display: flex; align-items: flex-start; gap: 0.45rem; list-style: none; }
+.ch-msg .md-task-box { margin-top: 0.45rem; accent-color: var(--olive); flex-shrink: 0; }
+/* 语法高亮 */
+.ch-msg .hl-c { color: color-mix(in srgb, var(--ink-faint) 85%, transparent); font-style: italic; }
+.ch-msg .hl-s { color: color-mix(in srgb, var(--warn) 70%, var(--ink)); }
+.ch-msg .hl-k { color: var(--olive-dark); font-weight: 600; }
+.ch-msg .hl-n { color: color-mix(in srgb, var(--danger) 55%, var(--ink)); }
+/* 会话切换 loading */
+.ch-sess.loading { opacity: 0.55; pointer-events: none; }
+/* 消息 meta（耗时 / tokens） */
+.ch-meta { font-family: var(--font-mono); font-size: 0.62rem; color: var(--ink-ghost); margin-top: 0.45rem; letter-spacing: 0.4px; }
+/* 工具结果展开区 */
+.ch-tool { cursor: default; }
+.ch-tool.expandable { cursor: pointer; }
+.ch-tool-result { display: none; width: 100%; }
+.ch-tool.expanded .ch-tool-result { display: block; }
+.ch-tool-result pre { margin: 0.4rem 0 0; padding: 0.5rem 0.6rem; background: var(--card); border: 1px solid var(--line-soft); border-radius: 6px; font-family: var(--font-mono); font-size: 0.68rem; color: var(--ink-soft); line-height: 1.55; max-height: 220px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+.ch-tool-caret { font-size: 0.55rem; color: var(--ink-ghost); transition: transform 0.18s var(--ease); flex-shrink: 0; }
+.ch-tool.expanded .ch-tool-caret { transform: rotate(90deg); }
 
 /* 流式光标 */
 .ch-cursor { display: inline-block; width: 8px; height: 1.1em; background: var(--olive); border-radius: 2px; vertical-align: -0.15em; margin-left: 2px; animation: ch-blink 0.85s infinite; }
@@ -239,7 +266,7 @@
 
 /* ---- 工具活动卡 ---- */
 .ch-tool {
-    display: flex; align-items: center; gap: 0.65rem; margin-top: 0.6rem;
+    display: flex; align-items: center; gap: 0.65rem; margin-top: 0.6rem; flex-wrap: wrap;
     font-family: var(--font-mono); font-size: 0.76rem; color: var(--ink-soft);
     background: var(--paper-deep); border: 1px solid var(--line-soft); border-radius: 8px;
     padding: 0.5rem 0.7rem; animation: ch-rise 0.3s var(--ease-out);
@@ -335,6 +362,10 @@
 .ch-send:hover { background: var(--olive-dark); transform: translateY(-1px); }
 .ch-send:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .ch-send.stop { background: var(--warn); }
+/* stop 模式图标切换（正方形停止符） */
+.ch-send .ico-stop { display: none; }
+.ch-send.stop .ico-send { display: none; }
+.ch-send.stop .ico-stop { display: block; }
 .ch-hint { text-align: center; font-size: 0.68rem; color: var(--ink-ghost); margin-top: 0.4rem; font-family: var(--font-mono); letter-spacing: 0.5px; }
 
 /* ---- 回到底部浮动按钮 ---- */
@@ -544,7 +575,7 @@
         } else if (evt.type === 'tool_call_start') {
             addToolCard(evt.tool_call || {});
         } else if (evt.type === 'tool_result') {
-            settleToolCard(evt.tool_call_id || evt.tool_name, evt.success !== false, evt.error || '');
+            settleToolCard(evt.tool_call_id || evt.tool_name, evt.success !== false, evt.error || '', evt.data);
         } else if (evt.type === 'confirm_required') {
             addConfirmCard(evt);
         } else if (evt.type === 'navigate') {
@@ -554,15 +585,35 @@
             state.currentId = evt.session_id || state.currentId;
             const updated = state.sessions.find(s => s.id === state.currentId);
             if (updated) state.currentTitle = updated.title || state.currentTitle;
-            finishStreaming();
+            finishStreaming(evt.usage);
             loadSessions();
             updateMainTitle();
             refocusInput();
         } else if (evt.type === 'error') {
             state.thinking = false;
+            // 先结束流式态（去光标 + 追加操作条），再挂错误卡——错误后可直接重试
+            finishStreaming(null, { noFollowups: true });
             addError(evt.message || '出错了，请稍后再试');
             setBusy(false);
         }
+    }
+
+    // 流式渲染 rAF 节流：delta 高频到达时每帧只重绘一次，避免长回复打字卡顿
+    let paintPending = false;
+
+    function schedulePaint(msg) {
+        if (paintPending) return;
+        paintPending = true;
+        requestAnimationFrame(() => {
+            paintPending = false;
+            const textEl = msg && msg.querySelector('.ch-md-body');
+            if (!textEl || !msg.isConnected) return;
+            textEl.innerHTML = MD.render(textEl.dataset.buffer) + '<span class="ch-cursor"></span>';
+            // 一旦有正文输出，收掉"思考中"指示
+            const think = msg.querySelector('.ch-msg-kicker .ch-process-status');
+            if (think && think.classList.contains('running')) think.remove();
+            scrollToBottom();
+        });
     }
 
     function appendAssistantDelta(delta) {
@@ -576,11 +627,7 @@
         }
         const textEl = msg.querySelector('.ch-md-body');
         textEl.dataset.buffer = (textEl.dataset.buffer || '') + delta;
-        textEl.innerHTML = MD.render(textEl.dataset.buffer) + '<span class="ch-cursor"></span>';
-        // 一旦有正文输出，收掉"思考中"指示
-        const think = msg.querySelector('.ch-msg-kicker .ch-process-status');
-        if (think && think.classList.contains('running')) think.remove();
-        scrollToBottom();
+        schedulePaint(msg);
     }
 
     function createAssistantBubble() {
@@ -613,7 +660,8 @@
         if (head) head.addEventListener('click', () => proc.classList.toggle('collapsed'));
     }
 
-    function finalizeAssistant(assistantEl) {
+    function finalizeAssistant(assistantEl, opts) {
+        opts = opts || {};
         if (!assistantEl) return;
         assistantEl.classList.remove('streaming');
         const kicker = assistantEl.querySelector('.ch-msg-kicker');
@@ -643,9 +691,35 @@
         } else {
             bubble.style.display = '';
         }
-        // 完成后追加操作条 + 追问 chips
+        // meta 行：耗时 + token 用量（对齐主流工具的轻量统计展示）
+        if ((state.lastUsage && (state.lastUsage.total_tokens > 0 || state.lastUsage.completion_tokens > 0)) || state.aborted) {
+            const elapsed = state.startedAt ? ((Date.now() - state.startedAt) / 1000) : null;
+            const u = state.lastUsage;
+            const meta = document.createElement('div');
+            meta.className = 'ch-meta';
+            meta.textContent =
+                (elapsed !== null ? '耗时 ' + (elapsed >= 10 ? Math.round(elapsed) : elapsed.toFixed(1)) + 's' : '') +
+                (u.total_tokens ? ' · ' + fmtTokens(u.total_tokens) + ' tokens' : '') +
+                (state.aborted ? ' · 已手动停止' : '');
+            if (meta.textContent) bubble.appendChild(meta);
+        }
+        // 完成后追加操作条 + 追问 chips（错误场景跳过追问）
         appendActionBar(assistantEl);
-        appendFollowups(assistantEl);
+        if (!opts.noFollowups && (textEl.dataset.buffer || '')) appendFollowups(assistantEl);
+        state.lastUsage = null;
+        state.aborted = false;
+    }
+
+    function fmtTokens(n) {
+        return n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n);
+    }
+
+    function finishStreaming(usage, opts) {
+        state.lastUsage = usage || null;
+        const thread = root.querySelector('.ch-thread-inner');
+        const streaming = thread.querySelector('.ch-msg.assistant.streaming');
+        if (streaming) finalizeAssistant(streaming, opts);
+        setBusy(false);
     }
 
     function currentAssistantEl() {
@@ -663,10 +737,17 @@
         card.className = 'ch-tool';
         card.dataset.toolId = (call && call.id) || 'tool_' + (msgSeq++);
         card.innerHTML = `
+            <span class="ch-tool-caret">▸</span>
             <span class="ch-tool-ico">${meta.icon}</span>
             <span class="ch-tool-name">${esc(meta.label)}</span>
             <span class="ch-tool-args">${esc(briefArgs(args))}</span>
             <span class="ch-tool-state pending"></span>`;
+        // 点击卡片：展开/收起结果详情（结果在 settleToolCard 时注入）
+        card.addEventListener('click', (e) => {
+            if (!card.classList.contains('expandable')) return;
+            e.stopPropagation();
+            card.classList.toggle('expanded');
+        });
         // 找到宿主助手，把工具卡放入其过程折叠面板
         const host = currentAssistantEl();
         const proc = host ? host.querySelector('.ch-process') : null;
@@ -694,7 +775,7 @@
         st.textContent = text;
     }
 
-    function settleToolCard(id, ok, errText) {
+    function settleToolCard(id, ok, errText, data) {
         const thread = root.querySelector('.ch-thread-inner');
         const card = Array.from(thread.querySelectorAll('.ch-tool')).find(c =>
             c.dataset.toolId === id ||
@@ -707,6 +788,22 @@
         st.style.animation = 'none';
         if (!ok) card.classList.add('err');
         if (errText) card.title = errText;
+        // 结果数据注入可展开区（点击卡片查看）
+        if (data !== undefined && data !== null) {
+            let brief = '';
+            try { brief = typeof data === 'string' ? data : JSON.stringify(data, null, 2); }
+            catch (e) { brief = String(data); }
+            if (brief && brief !== 'null' && brief !== '{}') {
+                if (brief.length > 1200) brief = brief.slice(0, 1200) + '\n…（已截断）';
+                card.classList.add('expandable');
+                const wrapEl = document.createElement('div');
+                wrapEl.className = 'ch-tool-result';
+                const pre = document.createElement('pre');
+                pre.textContent = brief;
+                wrapEl.appendChild(pre);
+                card.appendChild(wrapEl);
+            }
+        }
         // 同步：该工具已结算，宿主过程面板不再需要展开态
         const proc = card.closest('.ch-process');
         if (proc) {
@@ -756,6 +853,9 @@
         // 恢复流期间也要消费事件：临时置为 thinking，恢复结束归位
         const wasThinking = state.thinking;
         state.thinking = true;
+        state.startedAt = Date.now();
+        state.lastUsage = null;
+        state.aborted = false;
         setBusy(true);
         try {
             await API.stream('/agent/confirm', {
@@ -809,13 +909,6 @@
         scrollToBottom();
     }
 
-    function finishStreaming() {
-        const thread = root.querySelector('.ch-thread-inner');
-        const streaming = thread.querySelector('.ch-msg.assistant.streaming');
-        if (streaming) finalizeAssistant(streaming);
-        setBusy(false);
-    }
-
     // ============ 发送 ============
 
     // 通用生成入口：addUserBubble=true 时先追加用户气泡（正常发送），false 用于"重新生成/编辑重发"
@@ -830,6 +923,9 @@
         assistantEl.classList.add('streaming');
 
         state.thinking = true;
+        state.startedAt = Date.now();
+        state.lastUsage = null;
+        state.aborted = false;
         setBusy(true);
 
         const ctrl = new AbortController();
@@ -842,9 +938,14 @@
             }, (evt) => handleEvent(evt));
         } catch (e) {
             if (e.name === 'AbortError') {
-                addError('已停止生成。');
+                // 手动停止：保留已生成的部分内容，不弹错误卡
+                state.thinking = false;
+                state.aborted = true;
+                finishStreaming(null, { noFollowups: true });
             } else if (e.code === 40310) {
                 // AI 用量配额不足：给出升级引导（错误文案由后端统一生成，detail 携带套餐/积分信息）
+                state.thinking = false;
+                finishStreaming(null, { noFollowups: true });
                 const d = e.detail || {};
                 const credits = typeof d.ai_credits === 'number' ? d.ai_credits : null;
                 addError(
@@ -853,9 +954,10 @@
                     ' 可到「设置 → 我的套餐」兑换 Pro 或积分包。'
                 );
             } else {
+                state.thinking = false;
+                finishStreaming(null, { noFollowups: true });
                 addError(e.message || '网络异常，请检查连接。');
             }
-            state.thinking = false;
             setBusy(false);
         } finally {
             state.abort = null;
@@ -1075,11 +1177,21 @@
             renderThreadFromHistory(data.messages || []);
             updateMainTitle();
             loadSessions();
+            restoreDraft();
         } catch (e) {
             API.toast(e.message || '加载失败', 'error');
         } finally {
             row.classList.remove('loading');
         }
+    }
+
+    // 草稿恢复：按会话维度存取（与 bindComposer 中的 draftKey 保持一致）
+    function restoreDraft() {
+        const input = root && root.querySelector('#ch-input');
+        if (!input) return;
+        try { input.value = localStorage.getItem('oc_chat_draft_' + (state.currentId || 'new')) || ''; } catch (e) { input.value = ''; }
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 140) + 'px';
     }
 
     function updateMainTitle() {
@@ -1185,6 +1297,7 @@
         renderWelcome();
         updateMainTitle();
         renderSessions();
+        restoreDraft();
         root.querySelector('.ch-rail') && root.querySelector('.ch-rail').classList.remove('open');
         root.querySelector('.ch-rail-backdrop') && root.querySelector('.ch-rail-backdrop').classList.remove('open');
         refocusInput();
@@ -1241,8 +1354,9 @@
                     <div class="ch-composer-inner">
                         <div class="ch-input-shell">
                             <textarea class="ch-input" id="ch-input" rows="1" placeholder="告诉我你想做什么…（回车发送，Shift+回车换行）"></textarea>
-                            <button class="ch-send" id="ch-send" title="发送" aria-label="发送">
-                                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                            <button class="ch-send" id="ch-send" title="发送 / 停止" aria-label="发送">
+                                <svg class="ico-send" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+                                <svg class="ico-stop" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
                             </button>
                         </div>
                         <div class="ch-hint">Job Coach · 数据随对话自动持久化 · 敏感操作需你确认</div>
@@ -1278,20 +1392,32 @@
             input.style.height = Math.min(input.scrollHeight, 140) + 'px';
         };
 
-        input.addEventListener('input', autoResize);
+        // 草稿持久化：切换会话不丢输入（对齐主流工具）
+        const draftKey = () => 'oc_chat_draft_' + (state.currentId || 'new');
+        const saveDraft = () => { try { localStorage.setItem(draftKey(), input.value); } catch (e) {} };
+        const restoreDraft = () => {
+            try { input.value = localStorage.getItem(draftKey()) || ''; } catch (e) { input.value = ''; }
+            autoResize();
+        };
+
+        input.addEventListener('input', () => { autoResize(); saveDraft(); });
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault();
                 if (state.thinking) { toggleStop(); return; }
                 const v = input.value.trim();
-                if (v) { input.value = ''; autoResize(); sendMessage(v); }
+                if (v) { input.value = ''; autoResize(); saveDraft(); sendMessage(v); }
+            } else if (e.key === 'Escape' && state.thinking) {
+                // 输入框内 Esc 同样可停止生成（编辑区/重命名有自己的 Escape 逻辑，已排除）
+                e.preventDefault();
+                toggleStop();
             }
         });
 
         send.addEventListener('click', () => {
             if (state.thinking) { toggleStop(); return; }
             const v = input.value.trim();
-            if (v) { input.value = ''; autoResize(); sendMessage(v); }
+            if (v) { input.value = ''; autoResize(); saveDraft(); sendMessage(v); }
         });
 
         // 移动端：会话栏开关
@@ -1300,6 +1426,15 @@
             if (state.thinking) { API.toast('正在回答中', 'info'); return; }
             newChat();
         });
+    }
+
+    // 全局 Esc 停止生成（焦点不在编辑/重命名区时）
+    function onGlobalKeydown(e) {
+        if (e.key !== 'Escape' || !state.thinking) return;
+        const t = e.target;
+        if (t && (t.closest && (t.closest('.ch-user-edit-area') || t.classList.contains('ch-rename-input')))) return;
+        e.preventDefault();
+        toggleStop();
     }
 
     function toggleStop() {
@@ -1349,8 +1484,6 @@
             const copyBtn = e.target.closest('[data-act-copy]');
             if (copyBtn) {
                 const host = copyBtn.closest('.ch-msg.assistant');
-                const textEl = host && host.querySelector('.ch-md-body');
-                const text = MD.render ? '' : '';
                 const ok = await copyText(rawTextOf(host));
                 if (ok) flashCopied(copyBtn);
                 return;
@@ -1455,6 +1588,9 @@
         refocusInput();
         bindThreadEvents();
 
+        // 全局 Esc 停止生成
+        document.addEventListener('keydown', onGlobalKeydown);
+
         // LLM 状态 chip：点击前往设置页
         const llmChip = root.querySelector('#ch-llm-chip');
         if (llmChip) {
@@ -1511,6 +1647,7 @@
         // 中止进行中的流
         if (state.abort) { try { state.abort.abort(); } catch (e) {} }
         state.abort = null;
+        document.removeEventListener('keydown', onGlobalKeydown);
         root = null;
     }
 
