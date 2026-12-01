@@ -54,6 +54,15 @@
         plan: null,
         loadingPlan: true,
         redeeming: false,
+        // 邮箱绑定
+        mailAccounts: [],
+        mailProviders: [],
+        mailLimits: null,
+        loadingMail: true,
+        mailBinding: false,
+        mailBindForm: { provider: 'qq', email: '', auth_code: '' },
+        mailBindError: '',
+        mailBusyId: null,
     };
 
     let root = null;
@@ -416,6 +425,62 @@
     .donate-modal, .donate-modal img { animation: none; }
 }
 
+/* --- 邮箱绑定 --- */
+.mail-acct-row {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.6rem 0;
+    flex-wrap: wrap;
+    border-bottom: 1px dashed var(--line-soft);
+    font-size: 0.86rem;
+}
+.mail-acct-row:last-of-type { border-bottom: none; }
+.mail-acct-mail {
+    font-family: var(--font-mono);
+    color: var(--ink);
+    font-size: 0.84rem;
+}
+.mail-acct-provider {
+    font-size: 0.7rem;
+    font-family: var(--font-mono);
+    color: var(--ink-soft);
+    background: var(--paper-deep);
+    padding: 0.1rem 0.5rem;
+    border-radius: 8px;
+}
+.mail-acct-status { font-size: 0.76rem; color: var(--ink-soft); }
+.mail-acct-status.ok { color: var(--success); }
+.mail-acct-status.err { color: var(--danger); }
+.mail-bind-form { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: flex-end; margin-top: 0.8rem; }
+.mail-bind-form .form-field { margin: 0; flex: 1; min-width: 150px; }
+.mail-bind-form .form-field.field-provider { flex: 0 0 150px; }
+.mail-bind-form input, .mail-bind-form select {
+    width: 100%;
+    padding: 0.5rem 0.65rem;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-family: inherit;
+    color: var(--ink);
+    background: var(--paper-light);
+}
+.mail-bind-form input:focus, .mail-bind-form select:focus {
+    outline: none;
+    border-color: var(--olive);
+    box-shadow: 0 0 0 3px var(--olive-glow);
+}
+.mail-bind-hint {
+    width: 100%;
+    font-size: 0.75rem;
+    color: var(--ink-faint);
+    line-height: 1.6;
+    margin-top: 0.5rem;
+}
+.mail-bind-hint b { color: var(--ink-soft); }
+.mail-bind-error { width: 100%; font-size: 0.76rem; color: var(--danger); margin-top: 0.4rem; }
+.mail-limit-hint { font-size: 0.8rem; color: var(--ink-soft); margin-top: 0.7rem; }
+
 /* --- 危险操作 --- */
 .danger-item {
     display: flex;
@@ -520,7 +585,7 @@
             <div class="view-header">
                 <div class="header-eyebrow">SETTINGS</div>
                 <h1>设置</h1>
-                <p>系统状态、模型配置与诊断工具</p>
+                <p>套餐订阅、邮箱绑定、账号安全与系统偏好</p>
             </div>
             <div id="settings-content"></div>
         </div>`;
@@ -529,12 +594,13 @@
     function renderContent() {
         return `
         ${renderPlanSection()}
-        ${renderLlmSection()}
-        ${renderAppearanceSection()}
-        ${renderSupportSection()}
+        ${renderMailSection()}
         ${renderAccountSection()}
+        ${renderAppearanceSection()}
+        ${renderLlmSection()}
         ${renderMcpSection()}
         ${renderDiagnosticsSection()}
+        ${renderSupportSection()}
         ${renderDangerSection()}`;
     }
 
@@ -690,6 +756,157 @@
         } finally {
             state.redeeming = false;
             if (btn) { btn.disabled = false; btn.textContent = '兑换'; }
+        }
+    }
+
+    // --- 邮箱绑定 ---
+
+    function renderMailSection() {
+        const loading = state.loadingMail;
+        const accounts = state.mailAccounts;
+        const l = state.mailLimits || { max_accounts: 1 };
+
+        let body;
+        if (loading) {
+            body = '<div class="skeleton-line" style="width:55%"></div><div class="skeleton-line" style="width:40%"></div>';
+        } else {
+            const rows = accounts.map(a => {
+                const st = a.last_sync_status === 'ok' ? 'ok'
+                    : (a.last_sync_status && a.last_sync_status !== 'none' ? 'err' : '');
+                const statusText = a.last_sync_msg ? esc(a.last_sync_msg) : '尚未同步';
+                const busy = state.mailBusyId === a.id;
+                return `
+                <div class="mail-acct-row" data-id="${esc(a.id)}">
+                    <span class="mail-acct-mail">📧 ${esc(a.email)}</span>
+                    <span class="mail-acct-provider">${esc(a.provider_label || a.provider)}</span>
+                    <span class="mail-acct-status ${st}">${statusText}</span>
+                    <span style="flex:1"></span>
+                    <button class="btn btn-ghost btn-sm" data-mail-act="sync" data-id="${esc(a.id)}" ${busy ? 'disabled' : ''}>${busy ? '同步中…' : '同步'}</button>
+                    <button class="btn btn-ghost btn-sm" data-mail-act="unbind" data-id="${esc(a.id)}" style="color:var(--danger)">解绑</button>
+                </div>`;
+            }).join('');
+
+            const canBind = accounts.length < (l.max_accounts || 1);
+            const f = state.mailBindForm;
+            const bindForm = canBind ? `
+            <div class="mail-bind-form" id="mail-bind-form">
+                <div class="form-field field-provider">
+                    <label>邮箱类型</label>
+                    <select id="mail-provider">${state.mailProviders.map(p => `<option value="${esc(p.key)}" ${p.key === f.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
+                </div>
+                <div class="form-field">
+                    <label>邮箱地址</label>
+                    <input id="mail-email" type="email" placeholder="you@qq.com" value="${esc(f.email)}" maxlength="200" autocomplete="off">
+                </div>
+                <div class="form-field">
+                    <label>授权码</label>
+                    <input id="mail-authcode" type="password" placeholder="IMAP 授权码（非登录密码）" value="" maxlength="100" autocomplete="off">
+                </div>
+                <button class="btn btn-primary btn-sm" id="btn-mail-bind" ${state.mailBinding ? 'disabled' : ''}>${state.mailBinding ? '验证绑定中…' : '绑定'}</button>
+                <div class="mail-bind-hint">
+                    需先在邮箱网页版 <b>设置 → 账户</b> 中开启 IMAP 服务并生成授权码：QQ邮箱「设置 → 账户 → IMAP/SMTP服务」；163/126「设置 → POP3/SMTP/IMAP → 新增授权密码」。
+                    绑定后每日 08:10 自动同步，识别面试邀请 / Offer / 拒信并自动关联看板投递。
+                </div>
+                ${state.mailBindError ? `<div class="mail-bind-error">⚠ ${esc(state.mailBindError)}</div>` : ''}
+            </div>` : `<div class="mail-limit-hint">已达当前套餐绑定上限（${l.max_accounts} 个），升级 Pro 可绑定更多邮箱。</div>`;
+
+            body = `
+            ${rows || '<div class="mail-acct-status">暂未绑定邮箱，绑定后自动识别求职邮件并关联投递</div>'}
+            ${bindForm}`;
+        }
+
+        return `
+        <div class="settings-section">
+            <div class="section-title">
+                <span class="title-icon">📮</span>
+                <span>邮箱绑定</span>
+                ${!loading && accounts.length ? `<span class="title-tag">${accounts.length} / ${l.max_accounts || 1} 个</span>` : ''}
+            </div>
+            ${body}
+        </div>`;
+    }
+
+    async function loadMail() {
+        state.loadingMail = true;
+        rerender();
+        try {
+            const data = await API.get('/mail/accounts');
+            state.mailAccounts = data.accounts || [];
+            state.mailProviders = data.providers || [];
+            state.mailLimits = data.limits || null;
+            if (state.mailProviders.length && !state.mailProviders.some(p => p.key === state.mailBindForm.provider)) {
+                state.mailBindForm.provider = state.mailProviders[0].key;
+            }
+        } catch (e) {
+            // 旧版后端无邮箱功能时静默降级：表单不可用
+            state.mailProviders = [];
+        } finally {
+            state.loadingMail = false;
+            rerender();
+        }
+    }
+
+    async function bindMailAccount() {
+        const f = state.mailBindForm;
+        const provEl = root.querySelector('#mail-provider');
+        const emailEl = root.querySelector('#mail-email');
+        const codeEl = root.querySelector('#mail-authcode');
+        if (provEl) f.provider = provEl.value;
+        if (emailEl) f.email = (emailEl.value || '').trim();
+        const code = codeEl ? (codeEl.value || '').trim() : '';
+        state.mailBindError = '';
+        if (!f.email || !code) {
+            state.mailBindError = '请填写邮箱地址和授权码';
+            rerender();
+            return;
+        }
+        state.mailBinding = true;
+        rerender();
+        try {
+            await API.post('/mail/accounts', { email: f.email, auth_code: code, provider: f.provider });
+            API.toast('邮箱绑定成功，正在同步最近邮件…', 'success');
+            state.mailBindForm = { provider: f.provider, email: '', auth_code: '' };
+            state.mailBinding = false;
+            await loadMail();
+            // 绑定成功后自动同步一次，形成闭环
+            const acct = state.mailAccounts.find(a => a.email === f.email);
+            if (acct) await syncMailAccount(acct.id, { silent: true });
+        } catch (e) {
+            state.mailBindError = e.message || '绑定失败';
+            state.mailBinding = false;
+            rerender();
+        }
+    }
+
+    async function unbindMailAccount(id) {
+        const acct = state.mailAccounts.find(a => a.id === id);
+        if (!confirm(`确定解绑 ${acct ? acct.email : '该邮箱'}？将同时删除已拉取的邮件数据。`)) return;
+        try {
+            await API.del('/mail/accounts/' + encodeURIComponent(id));
+            API.toast('已解绑', 'success');
+            await loadMail();
+        } catch (e) { API.toast(e.message || '解绑失败', 'error'); }
+    }
+
+    async function syncMailAccount(id, opts) {
+        const silent = opts && opts.silent;
+        state.mailBusyId = id;
+        rerender();
+        try {
+            const stats = await API.post(`/mail/accounts/${encodeURIComponent(id)}/sync`);
+            API.toast(
+                silent
+                    ? `首次同步完成：新增 ${stats.new} 封，关联 ${stats.linked} 条`
+                    : `同步完成：新增 ${stats.new} 封，关联 ${stats.linked} 条投递`,
+                'success'
+            );
+            await loadMail();
+        } catch (e) {
+            API.toast(e.message || '同步失败', 'error');
+            await loadMail();
+        } finally {
+            state.mailBusyId = null;
+            rerender();
         }
     }
 
@@ -1507,6 +1724,20 @@
             if (e.key === 'Enter') redeemCode();
         });
 
+        // 邮箱绑定
+        const mailBindBtn = root.querySelector('#btn-mail-bind');
+        if (mailBindBtn) mailBindBtn.addEventListener('click', bindMailAccount);
+        const mailCodeInput = root.querySelector('#mail-authcode');
+        if (mailCodeInput) mailCodeInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') bindMailAccount();
+        });
+        root.querySelectorAll('[data-mail-act]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (btn.dataset.mailAct === 'sync') syncMailAccount(btn.dataset.id);
+                else if (btn.dataset.mailAct === 'unbind') unbindMailAccount(btn.dataset.id);
+            });
+        });
+
         const testBtn = root.querySelector('#btn-test-llm');
         if (testBtn) testBtn.addEventListener('click', testLlm);
 
@@ -1641,10 +1872,10 @@
 
         // 并行加载健康状态与数据统计；LLM 配置仅管理员加载（后端亦强制 admin）
         if (isAdmin()) {
-            await Promise.all([loadHealth(), loadStats(), loadLlmConfig(), loadPlan()]);
+            await Promise.all([loadHealth(), loadStats(), loadLlmConfig(), loadPlan(), loadMail()]);
         } else {
             state.loadingLlmConfig = false;
-            await Promise.all([loadHealth(), loadStats(), loadPlan()]);
+            await Promise.all([loadHealth(), loadStats(), loadPlan(), loadMail()]);
         }
     }
 

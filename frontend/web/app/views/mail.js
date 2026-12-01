@@ -41,9 +41,6 @@
         loading: false,
         loadingMore: false,
         syncing: false,
-        binding: false,
-        bindForm: { provider: 'qq', email: '', auth_code: '' },
-        bindError: '',
         appsCache: null,       // 手动关联用的投递列表
         linkTarget: null,      // 待关联的邮件 id
         expanded: null,        // 展开正文的邮件 id
@@ -61,20 +58,47 @@
 .em-view > .view-header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1.2rem; }
 .em-badge { display:inline-block; padding:.15rem .55rem; border-radius:999px; font-size:.72rem; font-weight:600; }
 
-/* 账户卡 */
-.em-accounts { background:var(--card); border:1px solid var(--line-soft); border-radius:12px; padding:1rem 1.2rem; margin-bottom:1.2rem; }
-.em-acct-row { display:flex; align-items:center; gap:.8rem; padding:.5rem 0; flex-wrap:wrap; }
-.em-acct-row + .em-acct-row { border-top:1px dashed var(--line-soft); }
-.em-acct-mail { font-family:var(--font-mono); font-size:.85rem; color:var(--ink); }
-.em-acct-status { font-size:.75rem; color:var(--ink-soft); }
-.em-acct-status.ok { color:#059669; }
-.em-acct-status.err { color:#dc2626; }
-.em-bind-form { display:flex; gap:.6rem; flex-wrap:wrap; align-items:flex-end; margin-top:.7rem; }
-.em-bind-form .form-field { margin:0; }
-.em-bind-form input, .em-bind-form select { padding:.5rem .65rem; border:1px solid var(--line); border-radius:6px; font-size:.85rem; font-family:inherit; color:var(--ink); background:var(--paper); }
-.em-bind-form input:focus, .em-bind-form select:focus { outline:none; border-color:var(--olive); box-shadow:0 0 0 3px var(--olive-glow); }
-.em-bind-hint { width:100%; font-size:.74rem; color:var(--ink-soft); line-height:1.5; }
-.em-bind-error { width:100%; font-size:.76rem; color:#dc2626; }
+/* 账户状态条（绑定入口在设置页） */
+.em-acct-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    flex-wrap: wrap;
+    background: var(--card);
+    border: 1px solid var(--line-soft);
+    border-radius: 12px;
+    padding: 0.7rem 1rem;
+    margin-bottom: 1.2rem;
+    font-size: 0.8rem;
+    color: var(--ink-soft);
+}
+.em-acct-chips { display: flex; gap: 0.5rem; flex-wrap: wrap; flex: 1; min-width: 200px; }
+.em-acct-chip {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--ink);
+    background: var(--paper-deep);
+    border-radius: 999px;
+    padding: 0.25rem 0.7rem;
+}
+.em-acct-chip.ok { box-shadow: 0 0 0 1px #05966933 inset; }
+.em-acct-chip.err { box-shadow: 0 0 0 1px #dc262655 inset; }
+.em-acct-manage a { color: var(--olive); font-weight: 600; text-decoration: none; }
+.em-acct-manage a:hover { text-decoration: underline; }
+.em-empty-acct {
+    background: var(--card);
+    border: 1px dashed var(--line);
+    border-radius: 12px;
+    padding: 1rem 1.2rem;
+    margin-bottom: 1.2rem;
+    font-size: 0.84rem;
+    color: var(--ink-soft);
+    line-height: 1.7;
+}
+.em-empty-acct a { color: var(--olive); font-weight: 600; text-decoration: none; }
+.em-empty-acct a:hover { text-decoration: underline; }
 
 /* 分类 tab */
 .em-tabs { display:flex; gap:.5rem; flex-wrap:wrap; margin-bottom:1rem; }
@@ -123,12 +147,12 @@
         <div class="view-header">
             <div>
                 <h1 style="margin:0;font-size:1.3rem;">邮件中心</h1>
-                <p style="margin:.2rem 0 0;font-size:.82rem;color:var(--ink-soft);">绑定邮箱，自动识别面试邀请 / Offer / 拒信并关联投递</p>
+                <p style="margin:.2rem 0 0;font-size:.82rem;color:var(--ink-soft);">自动识别面试邀请 / Offer / 拒信并关联投递</p>
             </div>
             <button class="btn btn-primary" id="em-sync-all" ${state.syncing ? 'disabled' : ''}>${state.syncing ? '同步中…' : '🔄 立即同步全部'}</button>
         </div>
         <div class="em-hint-card">
-            📮 支持QQ邮箱 / 腾讯企业邮箱 / 163 / 126。需先在邮箱网页版「设置 → 账户」中<b>开启 IMAP 服务</b>并生成<b>授权码</b>（不是登录密码）。
+            📮 支持QQ邮箱 / 腾讯企业邮箱 / 163 / 126。邮箱绑定与授权码管理在 <a href="#/settings" style="color:var(--olive);font-weight:600;text-decoration:none;">设置 → 邮箱绑定</a> 中进行。
             每日 08:10 自动同步；识别出的面试邀请 / Offer / 拒信会自动关联到看板投递并推进状态。
         </div>
         <div id="em-accounts"></div>
@@ -139,44 +163,31 @@
 
     function renderAccounts() {
         const box = root.querySelector('#em-accounts');
+        if (!box) return;
         const l = state.limits || { max_accounts: 1 };
-        const rows = state.accounts.map(a => {
-            const st = a.last_sync_status === 'ok' ? 'ok' : (a.last_sync_status && a.last_sync_status !== 'none' ? 'err' : '');
-            return `
-            <div class="em-acct-row" data-id="${esc(a.id)}">
-                <span class="em-acct-mail">📧 ${esc(a.email)}</span>
-                <span class="em-badge" style="background:var(--paper-deep);color:var(--ink-soft)">${esc(a.provider_label || a.provider)}</span>
-                <span class="em-acct-status ${st}">${a.last_sync_msg ? esc(a.last_sync_msg) : '尚未同步'}</span>
-                <span class="em-acct-status">${a.last_sync_at ? '上次 ' + fmtTime(a.last_sync_at) : ''}</span>
-                <span style="flex:1"></span>
-                <button class="btn btn-ghost btn-sm" data-act="sync" data-id="${esc(a.id)}">同步</button>
-                <button class="btn btn-ghost btn-sm" data-act="unbind" data-id="${esc(a.id)}" style="color:#dc2626">解绑</button>
+        const n = state.accounts.length;
+
+        if (!n) {
+            box.innerHTML = `
+            <div class="em-empty-acct">
+                📭 还没有绑定邮箱。到 <a href="#/settings">设置 → 邮箱绑定</a> 添加你的 QQ / 163 / 126 邮箱（IMAP 授权码），即可自动拉取并识别求职邮件。
             </div>`;
+            return;
+        }
+
+        const chips = state.accounts.map(a => {
+            const st = a.last_sync_status === 'ok' ? 'ok' : (a.last_sync_status && a.last_sync_status !== 'none' ? 'err' : '');
+            const title = a.last_sync_msg ? `title="${esc(a.last_sync_msg)}"` : 'title="尚未同步"';
+            return `<span class="em-acct-chip ${st}" ${title}>📧 ${esc(a.email)}</span>`;
         }).join('');
 
-        const canBind = state.accounts.length < (l.max_accounts || 1);
-        const f = state.bindForm;
         box.innerHTML = `
-        <div class="em-accounts">
-            ${rows || '<div class="em-acct-row"><span class="em-acct-status">暂未绑定邮箱</span></div>'}
-            ${canBind ? `
-            <div class="em-bind-form" id="em-bind-form">
-                <div class="form-field">
-                    <label>邮箱类型</label>
-                    <select id="em-provider">${state.providers.map(p => `<option value="${esc(p.key)}" ${p.key === f.provider ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select>
-                </div>
-                <div class="form-field">
-                    <label>邮箱地址</label>
-                    <input id="em-email" type="email" placeholder="you@qq.com" value="${esc(f.email)}" maxlength="200">
-                </div>
-                <div class="form-field">
-                    <label>授权码</label>
-                    <input id="em-authcode" type="password" placeholder="IMAP 授权码" value="" maxlength="100">
-                </div>
-                <button class="btn btn-primary" id="em-bind" ${state.binding ? 'disabled' : ''}>${state.binding ? '验证绑定中…' : '绑定'}</button>
-                <div class="em-bind-hint">QQ邮箱：网页版设置 → 账户 → 开启「IMAP/SMTP服务」→ 生成授权码；163/126：设置 → POP3/SMTP/IMAP → 开启并新增授权密码。</div>
-                ${state.bindError ? `<div class="em-bind-error">⚠ ${esc(state.bindError)}</div>` : ''}
-            </div>` : `<div class="em-bind-hint">已达当前套餐绑定上限（${l.max_accounts} 个），升级 Pro 可绑定更多。</div>`}
+        <div class="em-acct-bar">
+            <div class="em-acct-chips">${chips}</div>
+            <span class="em-acct-manage">
+                ${n} / ${l.max_accounts || 1} 个邮箱
+                <a href="#/settings">在设置中管理</a>
+            </span>
         </div>`;
     }
 
@@ -267,7 +278,7 @@
 
     async function syncAll() {
         if (state.syncing) return;
-        if (!state.accounts.length) { API.toast('请先绑定邮箱', 'info'); return; }
+        if (!state.accounts.length) { API.toast('请先到 设置 → 邮箱绑定 添加邮箱', 'info'); return; }
         state.syncing = true;
         renderShellRefresh();
         let okCount = 0, failMsg = '';
@@ -288,45 +299,6 @@
     function renderShellRefresh() {
         const btn = root.querySelector('#em-sync-all');
         if (btn) { btn.disabled = state.syncing; btn.textContent = state.syncing ? '同步中…' : '🔄 立即同步全部'; }
-    }
-
-    async function bindAccount() {
-        const f = state.bindForm;
-        f.provider = (root.querySelector('#em-provider') || {}).value || f.provider;
-        f.email = ((root.querySelector('#em-email') || {}).value || '').trim();
-        f.auth_code = ((root.querySelector('#em-authcode') || {}).value || '').trim();
-        state.bindError = '';
-        if (!f.email || !f.auth_code) { state.bindError = '请填写邮箱地址和授权码'; renderAccounts(); return; }
-        state.binding = true; renderAccounts();
-        try {
-            await API.post('/mail/accounts', { email: f.email, auth_code: f.auth_code, provider: f.provider });
-            API.toast('邮箱绑定成功', 'success');
-            state.bindForm = { provider: f.provider, email: '', auth_code: '' };
-            await Promise.all([loadAccounts(), loadMessages(true)]);
-            // 绑定后自动同步一次
-            syncAll();
-        } catch (e) {
-            state.bindError = e.message || '绑定失败';
-            state.binding = false;
-            renderAccounts();
-        }
-    }
-
-    async function unbindAccount(id) {
-        if (!confirm('确定解绑该邮箱？将同时删除已拉取的邮件数据。')) return;
-        try {
-            await API.del('/mail/accounts/' + encodeURIComponent(id));
-            API.toast('已解绑', 'success');
-            await Promise.all([loadAccounts(), loadMessages(true)]);
-        } catch (e) { API.toast(e.message || '解绑失败', 'error'); }
-    }
-
-    async function syncOne(id) {
-        try {
-            const stats = await API.post(`/mail/accounts/${encodeURIComponent(id)}/sync`);
-            API.toast(`同步完成：新增 ${stats.new} 封，关联 ${stats.linked} 条`, 'success');
-            await Promise.all([loadAccounts(), loadMessages(true)]);
-        } catch (e) { API.toast(e.message || '同步失败', 'error'); }
     }
 
     // ============ 手动关联 ============
@@ -374,17 +346,13 @@
         }
         const syncAllBtn = e.target.closest('#em-sync-all');
         if (syncAllBtn) { syncAll(); return; }
-        const bindBtn = e.target.closest('#em-bind');
-        if (bindBtn) { bindAccount(); return; }
         const loadMore = e.target.closest('#em-load-more');
         if (loadMore) { state.page++; state.loadingMore = true; renderList(); loadMessages(false); return; }
 
         const act = e.target.closest('[data-act]');
         if (act) {
             e.stopPropagation();
-            if (act.dataset.act === 'sync') syncOne(act.dataset.id);
-            else if (act.dataset.act === 'unbind') unbindAccount(act.dataset.id);
-            else if (act.dataset.act === 'link') {
+            if (act.dataset.act === 'link') {
                 const card = act.closest('.em-card');
                 if (state.expanded !== card.dataset.id) {
                     state.expanded = card.dataset.id;
