@@ -69,6 +69,8 @@ class UserUsageDaily(Base):
 
     agent_messages = Column(Integer, nullable=False, default=0)
     resume_parses = Column(Integer, nullable=False, default=0)
+    # 刷题作答次数（Free 20/日，Pro 无限；超限直接拒绝不扣积分）
+    practice_answers = Column(Integer, nullable=False, default=0)
     prompt_tokens = Column(Integer, nullable=False, default=0)
     completion_tokens = Column(Integer, nullable=False, default=0)
 

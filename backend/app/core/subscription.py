@@ -33,6 +33,11 @@ FREE_DAILY_RESUME = 1
 PRO_DAILY_AGENT = 200
 PRO_DAILY_RESUME = 20
 
+# 刷题配额（作答题数/日）。Free 限量引导升级，Pro 宽松防滥用。
+# 刷题无 LLM 成本，超限直接拒绝，不扣积分。
+FREE_DAILY_PRACTICE = 20
+PRO_DAILY_PRACTICE = 500
+
 # 积分单价（超出配额时按次扣积分）
 CREDITS_COST_AGENT = 1
 CREDITS_COST_RESUME = 5
@@ -83,6 +88,7 @@ def _limits_for(plan: str) -> dict:
     return {
         "agent_daily": PRO_DAILY_AGENT if plan == "pro" else FREE_DAILY_AGENT,
         "resume_daily": PRO_DAILY_RESUME if plan == "pro" else FREE_DAILY_RESUME,
+        "practice_daily": PRO_DAILY_PRACTICE if plan == "pro" else FREE_DAILY_PRACTICE,
         "credits_cost_agent": CREDITS_COST_AGENT,
         "credits_cost_resume": CREDITS_COST_RESUME,
     }
@@ -119,6 +125,7 @@ def usage_summary(db: Session, user) -> dict:
             "date": _beijing_today(),
             "agent_messages": row.agent_messages if row else 0,
             "resume_parses": row.resume_parses if row else 0,
+            "practice_answers": row.practice_answers if row else 0,
         },
     }
 
@@ -128,13 +135,14 @@ def usage_summary(db: Session, user) -> dict:
 def check_and_consume(db: Session, user, kind: str) -> dict:
     """检查当日配额并扣减一次用量。
 
-    kind: "agent_message" 或 "resume_parse"
+    kind: "agent_message" / "resume_parse" / "practice_answer"
     通过则提交计数值 +1 并返回消耗方式；不足则 raise QuotaExceeded(40310)。
+    刷题（practice_answer）无积分兜底：超限直接拒绝。
 
     注意：调用方必须在业务成功后自行 commit；若业务失败需 rollback，
     用量计数会随 rollback 一并回退（同一 session）。
     """
-    if kind not in ("agent_message", "resume_parse"):
+    if kind not in ("agent_message", "resume_parse", "practice_answer"):
         raise ValueError(f"非法用量类型: {kind}")
 
     plan = get_plan(user)
@@ -144,9 +152,12 @@ def check_and_consume(db: Session, user, kind: str) -> dict:
     if kind == "agent_message":
         used, limit = row.agent_messages, limits["agent_daily"]
         cost = CREDITS_COST_AGENT
-    else:
+    elif kind == "resume_parse":
         used, limit = row.resume_parses, limits["resume_daily"]
         cost = CREDITS_COST_RESUME
+    else:
+        used, limit = row.practice_answers, limits["practice_daily"]
+        cost = 0  # 刷题无 LLM 成本，超限直接拒绝
 
     credits = int(getattr(user, "ai_credits", 0) or 0)
 
@@ -154,11 +165,20 @@ def check_and_consume(db: Session, user, kind: str) -> dict:
     if used < limit:
         if kind == "agent_message":
             row.agent_messages += 1
-        else:
+        elif kind == "resume_parse":
             row.resume_parses += 1
+        else:
+            row.practice_answers += 1
         return {"plan": plan, "consumed": "quota", "used": used + 1, "limit": limit}
 
-    # 2) 超出配额 → 扣积分
+    # 2) 刷题无积分兜底：超出直接拒绝
+    if kind == "practice_answer":
+        raise QuotaExceeded(
+            f"今日刷题次数已用完（免费版限额 {limit} 题/日），兑换 Pro 后可无限刷题",
+            detail={"plan": plan, "kind": kind, "used": used, "limit": limit},
+        )
+
+    # 3) 超出配额 → 扣积分
     if credits >= cost:
         user.ai_credits = credits - cost
         if kind == "agent_message":
@@ -167,7 +187,7 @@ def check_and_consume(db: Session, user, kind: str) -> dict:
             row.resume_parses += 1
         return {"plan": plan, "consumed": "credits", "credits_left": user.ai_credits}
 
-    # 3) 无积分可扣 → 拒绝
+    # 4) 无积分可扣 → 拒绝
     kind_label = "AI 对话" if kind == "agent_message" else "简历解析"
     raise QuotaExceeded(
         f"今日{kind_label}次数已用完（{plan == 'pro' and 'Pro' or '免费版'}限额 {limit} 次/日），"

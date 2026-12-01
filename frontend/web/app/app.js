@@ -16,6 +16,7 @@
         if (Views.chat)      Router.register('/chat', Views.chat);
         if (Views.schedule)  Router.register('/schedule', Views.schedule);
         if (Views.mail)      Router.register('/mail', Views.mail);
+        if (Views.practice)  Router.register('/practice', Views.practice);
         if (Views.overview)  Router.register('/overview', Views.overview);
         if (Views.kanban)   Router.register('/kanban', Views.kanban);
         if (Views.profile)  Router.register('/profile', Views.profile);

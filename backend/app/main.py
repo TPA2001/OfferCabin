@@ -27,6 +27,7 @@ from app.core.security_middleware import SecurityHeadersMiddleware
 from app.core.config import settings as app_settings
 from app.api import auth, profile, agent, applications, journal, settings, community, analytics, mcp
 from app.api import mail as mail_api
+from app.api import practice as practice_api
 
 # Configure logging
 logging.basicConfig(
@@ -61,6 +62,7 @@ from app.models.subscription import (            # noqa: F401 (订阅与计费)
     UserUsageDaily,
 )
 from app.models.mail import EmailAccount, EmailMessage  # noqa: F401 (邮箱中心双表)
+from app.models.practice import Question, PracticeRecord  # noqa: F401 (刷题练习双表)
 Base.metadata.create_all(bind=engine)
 logger.info("Database tables created")
 
@@ -119,6 +121,7 @@ app.include_router(settings.router)
 app.include_router(community.router)   # 社区 + 岗位分享（全站共享 UGC）
 app.include_router(mcp.router)         # MCP 远程接入配置导出
 app.include_router(mail_api.router)    # 邮箱中心：绑定/同步/邮件智能识别
+app.include_router(practice_api.router)  # 刷题练习：北森题库/作答判分/错题本
 
 
 # === 邮箱每日定时同步（北京时间 08:10）===
