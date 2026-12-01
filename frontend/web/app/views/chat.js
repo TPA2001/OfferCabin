@@ -1195,6 +1195,20 @@
         input.style.height = Math.min(input.scrollHeight, 140) + 'px';
     }
 
+    /**
+     * 清空输入框并同步清空当前会话草稿。
+     * 快捷建议 / 追问 chips 发送时使用：不走 input 事件，所以必须显式清草稿，
+     * 否则切换会话时 restoreDraft 会把残留文字再带回来。
+     */
+    function clearComposer() {
+        const input = root && root.querySelector('#ch-input');
+        if (!input) return;
+        input.value = '';
+        input.style.height = 'auto';
+        input.style.height = Math.min(input.scrollHeight, 140) + 'px';
+        try { localStorage.setItem('oc_chat_draft_' + (state.currentId || 'new'), ''); } catch (e) {}
+    }
+
     function updateMainTitle() {
         const el = root.querySelector('#ch-main-title');
         if (el) el.textContent = state.currentTitle || '新的对话';
@@ -1373,8 +1387,11 @@
         thread.querySelectorAll('.ch-sugg').forEach(btn => {
             btn.addEventListener('click', () => {
                 const input = root.querySelector('#ch-input');
-                input.value = btn.dataset.q;
-                if (input) { input.focus(); sendMessage(btn.dataset.q); }
+                input.focus();
+                // 直接发送快捷问题：不写入输入框（否则发送后残留文字，且回车会重复发送）
+                // 同时清空既有草稿，保持输入框干净（对齐主流工具的快捷入口行为）
+                clearComposer();
+                sendMessage(btn.dataset.q);
             });
         });
     }
@@ -1614,7 +1631,11 @@
             `<button class="ch-chip" data-chip="${esc(f.label)}"><span class="ch-chip-ico">${f.ico}</span>${esc(f.label)}</button>`
         ).join('');
         wrap.appendChild(chips);
-        chips.querySelectorAll('.ch-chip').forEach(c => c.addEventListener('click', () => sendMessage(c.dataset.chip)));
+        chips.querySelectorAll('.ch-chip').forEach(c => c.addEventListener('click', () => {
+            if (state.thinking) { API.toast('正在回答中，请稍候', 'info'); return; }
+            clearComposer();   // 快捷追问发送后输入框保持干净
+            sendMessage(c.dataset.chip);
+        }));
     }
 
     // ============ 挂载 / 清理 ============
