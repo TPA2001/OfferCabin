@@ -13,6 +13,7 @@
     const CSS_ID = 'practice-styles';
     const LETTERS = ['A', 'B', 'C', 'D', 'E'];
     const PAGE_SIZE = 5;
+    const PROGRESS_KEY = 'oc_practice_progress';
 
     const state = {
         view: 'home',          // home | quiz | wrong
@@ -39,6 +40,7 @@
     };
 
     let root = null;
+    let keyHandler = null;
 
     // ============ 样式 ============
 
@@ -87,6 +89,9 @@
 .pr-empty { text-align:center; padding:2.5rem 1rem; color:var(--ink-soft); font-size:.85rem; }
 .pr-loading { text-align:center; padding:2rem; color:var(--ink-soft); font-size:.84rem; }
 .pr-quota-warn { font-size:.76rem; color:var(--ink-soft); background:var(--paper-deep); border-radius:8px; padding:.55rem .8rem; margin-bottom:1rem; line-height:1.6; }
+.pr-upgrade { display:flex; align-items:center; gap:.9rem; background:linear-gradient(135deg,var(--olive-glow),var(--paper-deep)); border:1px solid var(--olive); border-radius:12px; padding:.9rem 1.1rem; margin-bottom:1rem; font-size:.82rem; line-height:1.6; }
+.pr-kbd-hint { font-size:.72rem; color:var(--ink-soft); margin-top:.5rem; }
+.pr-kbd-hint kbd { display:inline-block; padding:.05rem .4rem; border:1px solid var(--line); border-bottom-width:2px; border-radius:4px; font-family:var(--font-mono); font-size:.7rem; background:var(--card); color:var(--ink-soft); }
 `;
         document.head.appendChild(style);
     }
@@ -107,6 +112,75 @@
     }
 
     function fmtPct(n) { return (Math.round(n * 10) / 10).toFixed(1); }
+
+    // ============ 进度记忆（刷新/切页恢复） ============
+
+    function saveProgress(no) {
+        try {
+            localStorage.setItem(PROGRESS_KEY, JSON.stringify({ category: state.category, no, ts: Date.now() }));
+        } catch (e) {}
+    }
+
+    function clearProgress() {
+        try { localStorage.removeItem(PROGRESS_KEY); } catch (e) {}
+    }
+
+    async function resumeQuiz() {
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem(PROGRESS_KEY) || 'null'); } catch (e) {}
+        if (!saved || !saved.category || !saved.no) return false;
+        const batchStart = Math.floor((saved.no - 1) / PAGE_SIZE) * PAGE_SIZE;
+        const idxInBatch = (saved.no - 1) % PAGE_SIZE;
+        try {
+            const data = await API.get(`/practice/questions?category=${encodeURIComponent(saved.category)}&offset=${batchStart}&limit=${PAGE_SIZE}`);
+            const qs = data.questions || [];
+            if (idxInBatch >= qs.length) { clearProgress(); return false; }
+            state.view = 'quiz';
+            state.category = saved.category;
+            state.categoryTotal = data.total;
+            state.questions = qs;
+            state.idx = idxInBatch;
+            state.offset = batchStart;
+            state.hasMore = data.has_more;
+            state.answered = null;
+            const q = state.questions[idxInBatch];
+            if (q && (q.images || []).length) {
+                state.loadingImages = true; render();
+                await loadImageBlobs(q);
+                state.loadingImages = false;
+            }
+            render();
+            API.toast(`已恢复「${saved.category}」刷题进度（第 ${saved.no} 题）`, 'info');
+            return true;
+        } catch (e) { return false; }
+    }
+
+    // ============ AI 讲题 ============
+
+    function askAI() {
+        const q = state.questions[state.idx];
+        if (!q) return;
+        const a = state.answered;
+        const optTexts = q.image_based
+            ? LETTERS.slice(0, 5).map(L => `${L}.（见长图第 ${LETTERS.indexOf(L) + 1} 行）`).join('  ')
+            : (q.options || []).map(o => `${o.letter}. ${o.text || ''}`).join('\n');
+        const lines = [
+            `请讲解这道${q.category}题（北森测评题库）：`,
+            ``,
+            `【题干】${q.stem}`,
+            `【选项】${optTexts}`,
+        ];
+        if ((q.images || []).length) lines.push(`【配图】本题含 ${q.images.length} 张图片：图形推理题的选项按最后一张长图从上往下对应 A-E。`);
+        if (a) {
+            lines.push(`【我的答案】${a.chosen}（${a.correct ? '正确' : '错误，正确答案是 ' + a.answer}）`);
+            lines.push(`【官方解析】${a.analysis || '（无）'}`);
+            lines.push(``, `请结合解析逐步拆解推理过程，并总结这类题的解题技巧。`);
+        } else {
+            lines.push(``, `请分析这道题并给出答案与推理过程。`);
+        }
+        try { localStorage.setItem('oc_chat_draft_new', lines.join('\n')); } catch (e) {}
+        global.OfferCabinRouter.navigate('/chat');
+    }
 
     // ============ 渲染 ============
 
@@ -137,6 +211,12 @@
             <div class="pr-stat"><div class="pr-stat-num warn">${s.wrong_count || 0}</div><div class="pr-stat-label">待消灭错题</div></div>
         </div>
         <div class="pr-quota-warn">💡 免费版每日 ${quotaLimit} 题；图形推理题的选项在题干图片<b>最后一张长图</b>中从上往下依次对应 A / B / C / D / E。</div>
+        ${quotaUsed >= quotaLimit ? `
+        <div class="pr-upgrade">
+            <span style="font-size:1.3rem;">⚡</span>
+            <div style="flex:1"><b>今日额度已用完</b><br>升级 Pro 每日可刷 500 题，错题本与全部题库不受限制。</div>
+            <button class="btn btn-primary btn-sm" id="pr-go-plan">升级 Pro</button>
+        </div>` : ''}
         <div class="pr-cat-grid" id="pr-cats">
             ${state.categories.map(c => `
             <div class="pr-cat-card" data-cat="${esc(c.category)}">
@@ -193,6 +273,7 @@
             <div class="pr-stem">${esc(q.stem)}</div>
             ${imgsHtml}
             <div id="pr-opts">${optsHtml}</div>
+            <div class="pr-kbd-hint">快捷键：<kbd>1</kbd>-<kbd>5</kbd> 或 <kbd>A</kbd>-<kbd>E</kbd> 选择 · <kbd>Enter</kbd> 提交 / 下一题</div>
             ${answered ? `
             <div class="pr-result-line ${answered.correct ? 'ok' : 'no'}">
                 ${answered.correct ? '✅ 回答正确' : `❌ 回答错误，正确答案是 ${esc(answered.answer)}`}
@@ -201,6 +282,7 @@
             ${answered.analysis ? `<div class="pr-analysis"><b>解析</b>
 ${esc(answered.analysis)}</div>` : ''}
             <div class="pr-actions">
+                <button class="btn btn-ghost" id="pr-ask-ai">🤖 AI 讲题</button>
                 <button class="btn btn-primary" id="pr-next">${state.hasMore || state.idx < state.questions.length - 1 ? '下一题 →' : '完成 ✨'}</button>
             </div>` : `
             <div class="pr-actions">
@@ -274,6 +356,7 @@ ${esc(q.analysis)}</div>` : ''}
             state.questions = data.questions || [];
             state.hasMore = data.has_more;
             state.loading = false;
+            saveProgress(1);
             // 预取图片
             const batch = state.questions[0];
             if (batch && (batch.images || []).length) {
@@ -304,6 +387,8 @@ ${esc(q.analysis)}</div>` : ''}
             state.answered = { chosen, correct: data.correct, answer: data.answer, analysis: data.analysis, wrong_times: data.wrong_times };
             state.submitting = false;
             if (data.correct) API.toast('回答正确', 'success');
+            // 进度指向下一题，避免刷新后重复作答本题
+            saveProgress(state.offset + state.idx + 2);
             // 刷新统计（低成本）
             API.get('/practice/stats').then(s => { state.stats = s; }).catch(() => {});
             render();
@@ -319,6 +404,7 @@ ${esc(q.analysis)}</div>` : ''}
         if (state.idx < state.questions.length - 1) {
             state.idx += 1;
             state.answered = null;
+            saveProgress(state.offset + state.idx + 1);
             const q = state.questions[state.idx];
             if ((q.images || []).length && !q.images.every(u => state.blobCache[u])) {
                 state.loadingImages = true; render();
@@ -332,10 +418,11 @@ ${esc(q.analysis)}</div>` : ''}
         }
         if (state.hasMore) {
             await prefetchNextBatch();
-            if (state.questions.length > state.idx + 1) { state.idx += 1; state.answered = null; render(); }
+            if (state.questions.length > state.idx + 1) { state.idx += 1; state.answered = null; saveProgress(state.offset + state.idx + 1); render(); }
             return;
         }
         // 刷完
+        clearProgress();
         API.toast('该分类已全部刷完，可进入错题本复盘', 'success');
         await loadHome();
         state.view = 'home';
@@ -396,8 +483,10 @@ ${esc(q.analysis)}</div>` : ''}
         const catCard = e.target.closest('.pr-cat-card');
         if (catCard) { startQuiz(catCard.dataset.cat); return; }
         if (e.target.closest('#pr-wrong-btn')) { openWrongBook(); return; }
-        if (e.target.closest('#pr-back') || e.target.closest('#pr-quit')) { state.view = 'home'; loadHome(); return; }
+        if (e.target.closest('#pr-back') || e.target.closest('#pr-quit')) { clearProgress(); state.view = 'home'; loadHome(); return; }
         if (e.target.closest('#pr-wrong-more')) { loadMoreWrong(); return; }
+        if (e.target.closest('#pr-ask-ai')) { askAI(); return; }
+        if (e.target.closest('#pr-go-plan')) { global.OfferCabinRouter.navigate('/settings'); return; }
 
         const opt = e.target.closest('.pr-opt');
         if (opt && !state.answered) {
@@ -409,6 +498,34 @@ ${esc(q.analysis)}</div>` : ''}
         if (e.target.closest('#pr-next')) { nextQuestion(); return; }
     }
 
+    function onKeydown(e) {
+        if (state.view !== 'quiz' || !root) return;
+        const tag = (e.target && e.target.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const q = state.questions[state.idx];
+        if (!q) return;
+        const key = e.key;
+        if (!state.answered && !state.submitting) {
+            let letter = null;
+            if (/^[1-5]$/.test(key)) letter = LETTERS[Number(key) - 1];
+            else if (/^[a-eA-E]$/.test(key)) letter = key.toUpperCase();
+            if (letter) {
+                const opt = root.querySelector(`.pr-opt[data-letter="${letter}"]`);
+                if (opt) {
+                    e.preventDefault();
+                    root.querySelectorAll('.pr-opt').forEach(el => el.classList.remove('selected'));
+                    opt.classList.add('selected');
+                }
+                return;
+            }
+        }
+        if (key === 'Enter') {
+            e.preventDefault();
+            if (state.answered) nextQuestion();
+            else if (!state.submitting) submitAnswer();
+        }
+    }
+
     // ============ 挂载 / 清理 ============
 
     async function mount(container) {
@@ -416,10 +533,16 @@ ${esc(q.analysis)}</div>` : ''}
         injectStyles();
         root.innerHTML = renderShell();
         root.addEventListener('click', onRootClick);
+        document.addEventListener('keydown', onKeydown);
         await loadHome();
+        // 恢复上次刷题进度（保存了未答完的位置时自动续刷）
+        await resumeQuiz();
     }
 
-    function cleanup() { root = null; }
+    function cleanup() {
+        document.removeEventListener('keydown', onKeydown);
+        root = null;
+    }
 
     global.OfferCabinViews = global.OfferCabinViews || {};
     global.OfferCabinViews.practice = { mount, cleanup, title: '刷题练习' };

@@ -1646,6 +1646,7 @@
         root.innerHTML = renderSkeleton();
         renderRail();
         bindComposer();
+        restoreDraft(); // 挂载即恢复草稿（修复刷新丢草稿；支撑「AI 讲题」等跨视图预填）
         renderWelcome();
         setBusy(false);
         await loadSessions();
