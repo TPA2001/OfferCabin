@@ -26,6 +26,7 @@ from app.core.response import (
 from app.core.security_middleware import SecurityHeadersMiddleware
 from app.core.config import settings as app_settings
 from app.api import auth, profile, agent, applications, journal, settings, community, analytics, mcp
+from app.api import mail as mail_api
 
 # Configure logging
 logging.basicConfig(
@@ -59,6 +60,7 @@ from app.models.subscription import (            # noqa: F401 (订阅与计费)
     RedemptionUse,
     UserUsageDaily,
 )
+from app.models.mail import EmailAccount, EmailMessage  # noqa: F401 (邮箱中心双表)
 Base.metadata.create_all(bind=engine)
 logger.info("Database tables created")
 
@@ -116,6 +118,52 @@ app.include_router(journal.router)
 app.include_router(settings.router)
 app.include_router(community.router)   # 社区 + 岗位分享（全站共享 UGC）
 app.include_router(mcp.router)         # MCP 远程接入配置导出
+app.include_router(mail_api.router)    # 邮箱中心：绑定/同步/邮件智能识别
+
+
+# === 邮箱每日定时同步（北京时间 08:10）===
+import asyncio  # noqa: E402
+
+_mail_scheduler_task: asyncio.Task = None  # type: ignore[assignment]
+
+
+async def _mail_daily_loop() -> None:
+    from datetime import timedelta as _td
+    from app.core.mail_service import sync_all_due, PLAN_LIMITS
+
+    bj_tz = timezone(_td(hours=8))
+    while True:
+        try:
+            now = datetime.now(bj_tz)
+            target = now.replace(hour=8, minute=10, second=0, microsecond=0)
+            if target <= now:
+                target += _td(days=1)
+            await asyncio.sleep((target - now).total_seconds())
+        except asyncio.CancelledError:
+            raise
+        try:
+            db = SessionLocal()
+            try:
+                stats = await sync_all_due(db, PLAN_LIMITS["pro"]["fetch_limit"],
+                                           PLAN_LIMITS["pro"]["since_days"])
+                logger.info("邮箱每日同步完成: %s 个账户, 结果=%s",
+                            len(stats), [(r.get("email"), r.get("new")) for r in stats])
+            finally:
+                db.close()
+        except Exception as e:
+            logger.warning("邮箱每日同步异常: %s", e)
+
+
+@app.on_event("startup")
+async def _start_mail_scheduler() -> None:
+    global _mail_scheduler_task
+    _mail_scheduler_task = asyncio.create_task(_mail_daily_loop())
+
+
+@app.on_event("shutdown")
+async def _stop_mail_scheduler() -> None:
+    if _mail_scheduler_task:
+        _mail_scheduler_task.cancel()
 
 
 # === 全局异常处理器：统一错误响应信封 ===
