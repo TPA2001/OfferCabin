@@ -144,6 +144,7 @@
 
     function renderShell() {
         return `
+        <div class="view-container em-view">
         <div class="view-header">
             <div>
                 <h1 style="margin:0;font-size:1.3rem;">邮件中心</h1>
@@ -158,7 +159,8 @@
         <div id="em-accounts"></div>
         <div class="em-tabs" id="em-tabs"></div>
         <div class="em-list" id="em-list"></div>
-        <div id="em-more" style="text-align:center;margin:1rem 0;"></div>`;
+        <div id="em-more" style="text-align:center;margin:1rem 0;"></div>
+        </div>`;
     }
 
     function renderAccounts() {
